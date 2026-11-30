@@ -2205,8 +2205,9 @@ type
       crButton       - TButton.Click (public)
       crWinControl   - TWinControlClass(Ctrl).Click, the protected-Click trick
       crControlClick - TControlAccess(Ctrl).Click, a non-windowed control bound to an action
+      crMenuItem     - TMenuItem.Click (public), a menu item with an action or an OnClick
       crNotify       - OnClick(Self) through RTTI }
-  TClickRoute = (crNone, crButton, crWinControl, crControlClick, crNotify);
+  TClickRoute = (crNone, crButton, crWinControl, crControlClick, crMenuItem, crNotify);
 
 
 { The route the default click takes on AComp; crNone when AComp has none (no Click of its own, no action, no OnClick).
@@ -2225,7 +2226,15 @@ begin
     Calling the OnClick that TControl.ActionChange copied from OnExecute skips all of that, and an action without OnExecute (TFileExit, TEditCopy) leaves OnClick NIL, so the click would fail with unsupported_action. }
   if (AComp is TControl) and (TControlAccess(AComp).ActionLink <> NIL)
   then EXIT(crControlClick);
-  { OnClick through RTTI, read from AComp.ClassType, so any component with that property qualifies (TLabel, TImage, TMenuItem, TToolButton).
+  { A TMenuItem is no TControl. TMenuItem.Click (Vcl.Menus.pas) runs FActionLink.Execute(Self) for an action-bound item: Sender is the action, and Action.ActionComponent is the item during the run.
+    An app reads ActionComponent to learn which popup menu started the action (its PopupComponent). The copied OnClick(Self) gives Sender = the item and ActionComponent = NIL, and an action without OnExecute leaves OnClick NIL. }
+  if AComp is TMenuItem then
+    begin
+      if (TMenuItem(AComp).Action <> NIL) or Assigned(TMenuItem(AComp).OnClick)
+      then EXIT(crMenuItem)
+      else EXIT(crNone);
+    end;
+  { OnClick through RTTI, read from AComp.ClassType, so any component with that property qualifies (TLabel, TImage, TToolButton).
     TValue.AsType<TNotifyEvent> stumbles in some Delphi versions because of generic type inference (TNotifyEvent is a specific method-pointer alias, RTTI gives back a generic "procedure of object").
     So the raw method is read, and reinterpreted as TNotifyEvent: both layouts are (Code, Data: Pointer). }
   Result := crNone;
@@ -2262,6 +2271,7 @@ begin
     crButton      : TButton(AComp).Click;
     crWinControl  : TWinControlClass(AComp).Click;
     crControlClick: TControlAccess(AComp).Click;
+    crMenuItem    : TMenuItem(AComp).Click;
     crNotify      : ANotify(AComp);
   else
     raise EArgumentException.Create('RunClickRoute:' + AComp.ClassName + ' has no click route');
