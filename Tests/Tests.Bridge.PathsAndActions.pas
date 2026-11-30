@@ -5,7 +5,7 @@ unit Tests.Bridge.PathsAndActions;
    www.GabrielMoraru.com
 --------------------------------------------------------------------------------------------------------------
    - DUnitX tests for the VCL bridge: path lookup through the visual parent (a control re-parented from another
-     form), the list_tree 'parent' and 'hint' fields, clicks on action-bound TGraphicControls, execute_action, the
+     form), the list_tree 'parent' and 'hint' fields, clicks on action-bound TGraphicControls and TMenuItems, execute_action, the
      read-back text of a TAlphaColor property ('claName' / '#AARRGGBB'), and set_property Enabled on a
      disabled control.
    - Three synthetic forms built in code. PathHostForm shows a panel and two buttons that PathOwnerForm and
@@ -42,6 +42,8 @@ type
     [Test] procedure Test_ListTree_HintFieldOnlyWhenItAddsInformation;
     [Test] procedure Test_Click_ActionBoundSpeedButtonRunsActionExecute;
     [Test] procedure Test_Click_ActionBoundSpeedButtonWithoutOnExecute;
+    [Test] procedure Test_Click_ActionBoundMenuItemRunsActionExecute;
+    [Test] procedure Test_Click_ActionBoundMenuItemWithoutOnExecute;
     [Test] procedure Test_ExecuteAction_RunsOnExecute;
     [Test] procedure Test_ReadProperty_NamedAlphaColorReadsClaName;
     [Test] procedure Test_ReadProperty_UnnamedAlphaColorReadsHex;
@@ -55,7 +57,7 @@ implementation
 uses
   Winapi.Windows,
   System.SysUtils, System.Classes, System.JSON, System.Actions, System.Generics.Collections, System.UITypes,
-  Vcl.StdCtrls, Vcl.ExtCtrls, Vcl.Buttons, Vcl.ActnList,
+  Vcl.StdCtrls, Vcl.ExtCtrls, Vcl.Buttons, Vcl.ActnList, Vcl.Menus,
   Autopilot.Bridge.Core, Autopilot.Bridge.Vcl,
   Bridge.TestClient, Bridge.Tests;
 
@@ -78,10 +80,14 @@ type
     ActNoHandler : TAction;         // no OnExecute: only ActList.OnExecute runs it, like a standard action
     SbCounted    : TSpeedButton;    // TGraphicControl bound to ActCounted
     SbNoHandler  : TSpeedButton;    // TGraphicControl bound to ActNoHandler
+    PopHost      : TPopupMenu;
+    MnuCounted   : TMenuItem;       // TMenuItem (not a TControl) bound to ActCounted
+    MnuNoHandler : TMenuItem;       // TMenuItem bound to ActNoHandler
     AcBox        : TAlphaColorBox;
     BtnOff       : TButton;         // disabled again by Setup before every test
     CountedRuns  : Integer;
     CountedSender: TObject;
+    CountedComponent: TComponent;   // ActCounted.ActionComponent during the run: the control or menu item that started it
     NoHandlerRuns: Integer;
     constructor Create(AOwner: TComponent); override;
     procedure ActCountedExecute(Sender: TObject);
@@ -141,7 +147,20 @@ begin
   SbNoHandler.Parent := Self;
   SbNoHandler.Action := ActNoHandler;
 
-  AcBox := TAlphaColorBox.Create(Self);
+  PopHost := TPopupMenu.Create(Self);
+  PopHost.Name := 'popHost';
+
+  MnuCounted := TMenuItem.Create(Self);
+  MnuCounted.Name   := 'mnuCounted';
+  MnuCounted.Action := ActCounted;
+  PopHost.Items.Add(MnuCounted);
+
+  MnuNoHandler := TMenuItem.Create(Self);
+  MnuNoHandler.Name   := 'mnuNoHandler';
+  MnuNoHandler.Action := ActNoHandler;
+  PopHost.Items.Add(MnuNoHandler);
+
+  AcBox :=TAlphaColorBox.Create(Self);
   AcBox.Name := 'acBox';
 
   BtnOff := TButton.Create(Self);
@@ -154,7 +173,8 @@ end;
 procedure TPathHostForm.ActCountedExecute(Sender: TObject);
 begin
   Inc(CountedRuns);
-  CountedSender := Sender;
+  CountedSender    := Sender;
+  CountedComponent := ActCounted.ActionComponent;
 end;
 
 
@@ -321,6 +341,7 @@ begin
 
   TPathHostForm(FHost).CountedRuns   := 0;
   TPathHostForm(FHost).CountedSender := NIL;
+  TPathHostForm(FHost).CountedComponent := NIL;
   TPathHostForm(FHost).NoHandlerRuns := 0;
   TPathHostForm(FHost).ActCounted.Checked := FALSE;
   TPathOwnerForm(FOwner).InContainerClicks := 0;
@@ -557,6 +578,44 @@ begin
     R := GetOkResult(Root);
     Assert.IsNotNull(R, 'click on a TSpeedButton bound to an action without OnExecute must succeed: ' + ErrorMessageOf(Root));
     Assert.AreEqual('click', StringField(R, 'dispatchedVia'), 'an action-bound control must be dispatched through Click');
+  finally
+    FreeAndNil(Root);
+  end;
+  Assert.AreEqual(1, TPathHostForm(FHost).NoHandlerRuns, 'the action must run once, through TActionList.OnExecute');
+end;
+
+
+{ A TMenuItem is no TControl. TMenuItem.Click (Vcl.Menus.pas) runs FActionLink.Execute(Self): Sender is the action, and Action.ActionComponent is the menu item during the run.
+  An app reads ActionComponent to learn which menu started the action (a popup menu's PopupComponent). Calling the copied OnClick(Self) gives Sender = the menu item and ActionComponent = NIL. }
+procedure TPathActionTests.Test_Click_ActionBoundMenuItemRunsActionExecute;
+var
+  Root, R: TJSONObject;
+begin
+  Root := CallBridge(FPipeName, 'click', PathArgs('PathHostForm.mnuCounted'));
+  try
+    R := GetOkResult(Root);
+    Assert.IsNotNull(R, 'click on an action-bound TMenuItem must succeed: ' + ErrorMessageOf(Root));
+    Assert.AreEqual('click', StringField(R, 'dispatchedVia'), 'an action-bound menu item must be dispatched through Click');
+  finally
+    FreeAndNil(Root);
+  end;
+  Assert.AreEqual(1, TPathHostForm(FHost).CountedRuns, 'the action''s OnExecute must run exactly once');
+  Assert.IsTrue(TPathHostForm(FHost).CountedSender = TPathHostForm(FHost).ActCounted, 'OnExecute must receive the action as Sender (TCustomAction.Execute ran)');
+  Assert.IsTrue(TPathHostForm(FHost).CountedComponent = TPathHostForm(FHost).MnuCounted, 'Action.ActionComponent must be the menu item during the run');
+  Assert.IsTrue(TPathHostForm(FHost).ActCounted.Checked, 'AutoCheck must toggle Checked (TCustomAction.Execute ran)');
+end;
+
+
+// The menu-item twin of Test_Click_ActionBoundSpeedButtonWithoutOnExecute: OnClick stays NIL, the run must still happen.
+procedure TPathActionTests.Test_Click_ActionBoundMenuItemWithoutOnExecute;
+var
+  Root, R: TJSONObject;
+begin
+  Root := CallBridge(FPipeName, 'click', PathArgs('PathHostForm.mnuNoHandler'));
+  try
+    R := GetOkResult(Root);
+    Assert.IsNotNull(R, 'click on a TMenuItem bound to an action without OnExecute must succeed: ' + ErrorMessageOf(Root));
+    Assert.AreEqual('click', StringField(R, 'dispatchedVia'), 'an action-bound menu item must be dispatched through Click');
   finally
     FreeAndNil(Root);
   end;
