@@ -157,6 +157,8 @@ end;
 By default it calls the control's `Click` (buttons and other windowed controls).
 **A control with an `Action` assigned** is clicked through `TControl.Click`, which runs the action as a mouse click does: `OnExecute` gets the action as `Sender`, `AutoCheck` toggles `Checked`, `TActionList.OnExecute` runs, and a standard action without `OnExecute` (`TFileExit`) works too.
 This covers VCL `TSpeedButton`/`TToolButton` and every action-bound FMX control.
+A VCL `TMenuItem` is clicked through `TMenuItem.Click`, the way a mouse click on the menu does: an action-bound item runs its action as above, and during the run `Action.ActionComponent` is the menu item.
+An item of a popup menu runs with the popup's `PopupComponent` as the app last set it: a handler that asks which control was right-clicked gets that control, or `NIL`.
 Other controls fall back to `OnClick(Self)`: VCL non-windowed controls like `TLabel`/`TImage`, and every FMX control without an action.
 
 - `count` (1..1000, default 1) - N clicks in one round-trip.
