@@ -24,6 +24,7 @@
      screenshot     - capture a form as a PNG (an MCP image content block + a text block)
      set_keep_awake - keep the device screen on while driving (Android; no-op on Windows)
      dismiss_dialog - list / dismiss native OS dialogs (MessageBox / Task Dialog / file dialogs)
+     layout_check   - check a VCL form's layout at 144 and 192 PPI on a 96 PPI screen
 
    Command-line parameters, in any order: `--target adb:<port>` (an Android target), `--crash-report` (upload a crash report).
    Without `--crash-report` a crash report is only saved beside the log. `--no-crash-report` is still accepted: it keeps that default and wins over `--crash-report`.
@@ -77,7 +78,8 @@ USES
   Autopilot.Mcp.Tool.SetKeepAwake in 'Autopilot.Mcp.Tool.SetKeepAwake.pas',
   Autopilot.Mcp.Tool.DismissDialog in 'Autopilot.Mcp.Tool.DismissDialog.pas',
   Autopilot.Mcp.Tool.SendKeys in 'Autopilot.Mcp.Tool.SendKeys.pas',
-  Autopilot.Mcp.Tool.CallMethod in 'Autopilot.Mcp.Tool.CallMethod.pas';
+  Autopilot.Mcp.Tool.CallMethod in 'Autopilot.Mcp.Tool.CallMethod.pas',
+  Autopilot.Mcp.Tool.LayoutCheck in 'Autopilot.Mcp.Tool.LayoutCheck.pas';
 
 
 begin

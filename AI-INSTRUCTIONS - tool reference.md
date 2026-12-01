@@ -2,7 +2,7 @@
 
 > Part of `AI-INSTRUCTIONS.md` (same folder): the arguments, answer fields and errors of every tool.
 
-## The fifteen MCP tools - full reference
+## The sixteen MCP tools - full reference
 
 The tool names appear in your tool list as `mcp__autopilot__<name>`.
 Every tool takes an optional `pid`, needed only when several Delphi targets run; with one target the tools attach to it on their own.
@@ -394,6 +394,40 @@ It does NOT cover the cold start before the bridge runs: keep the device screen 
 On a Windows target (VCL or FMX) it does nothing.
 
 Answer: `{enabled, platform:'android'|'windows', applied}`; `applied:true` means the window flag was changed, `applied:false` that the platform ignores it.
+
+### `layout_check`
+
+`layout_check(form, ppi?, pid?)`
+
+VCL only: shows on a 96 PPI screen (100 % Windows scale) what a form looks like at 150 % (144 PPI) and 200 % (192 PPI).
+The bridge scales the form with `TCustomForm.ScaleForPPI`, the routine VCL itself calls when a form moves to a monitor with another scale.
+It scales the form's current client size, not its design size, and gives the form its start size back afterwards.
+Needs a bridge newer than 3.8.0; an older bridge answers `-32005` with "unknown cmd: layout_check".
+An FMX target answers `-32005`.
+
+- **`form`** - a form name (case-insensitive), or `*` for every form that exists now and has a name.
+  A form that is not created yet cannot be checked: create it first (for example with a `call_method` command of the app), hidden is enough.
+  Unknown: `-32001`, the message lists the forms.
+- **No `ppi`: the check.** The form is scaled to 144 and to 192, and at each scale the bridge looks for three faults:
+  `OUTSIDE` (a control leaves its parent's client area), `OVERLAP` (two visible siblings overlap), `TEXT_WIDE` / `TEXT_TALL` (a caption is larger than its label, check box, radio button or button).
+  A fault already present at 96 PPI is an old fault, not a scaling fault: it is listed in `old` and never counted as new.
+  Answer: `{forms: [...], newFaults, truncated}`; each form node holds `form`, `class`, `visible`, `clientWidth`, `clientHeight`, `oldFaults`, `old` (`{kind, control, detail}`), `newFaults`, `faults` (`{ppi, kind, control, detail}`), `hiddenParentFaults` and `notes`.
+  - `control` is the place in the visual tree, `Form.Panel1.Button1`; an unnamed control is `<TLabel#2>` (the second `TLabel` among its siblings).
+  - A fault with `visible:false` belongs to a control with `Visible = False`; one with `hiddenParent:true` sits inside a hidden parent (an inactive tab sheet does not count as hidden): listed, not counted in `newFaults`.
+  - `notes`: a size that is not the expected one, because Windows limits a window to about the screen size or the form has `Constraints`; faults at that PPI may come from the limit.
+  - `minimized:true` (plus a note): the window is minimized, so the form's `OnResize` code does not run while it is scaled and faults made by that code are not seen. Restore the window and check again.
+  - `truncated:true`: more than 200 fault entries; the counts stay complete.
+  - With `form='*'`, a form that cannot be checked gets an `error` field in its node; the others are still checked.
+- **`ppi`** (48 to 480) - scales the one form to that PPI and leaves it there, so a `screenshot` shows it; `ppi=96` scales it back.
+  Answer: `{form, ppiBefore, ppi, widthBefore, heightBefore, width, height, visible}`.
+  The window frame does not grow: Windows draws it at the screen's scale.
+- The check starts from 96 PPI: a form at another PPI answers `-32005` (scale it back with `ppi=96` first).
+  A form with `Scaled = False` cannot be scaled this way and answers `-32005`, never "no faults".
+- Default main-thread wait: 30000 ms.
+
+What it cannot see: a fault that shows only on a real 150 % monitor (an image list that is not scaled, a font set in pixels in code, a custom-drawn control).
+Look at those with `screenshot` after `layout_check(form, ppi=144)`.
+A form closed while scaled may save its scaled size, if the app saves form sizes: scale it back first.
 
 ### `dismiss_dialog`
 

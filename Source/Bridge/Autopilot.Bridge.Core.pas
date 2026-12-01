@@ -39,6 +39,7 @@ const
   DefaultTimeoutListMs       = 2000;
   DefaultTimeoutClickMs      = 5000;
   DefaultTimeoutScreenshotMs = 30000;
+  DefaultTimeoutLayoutCheckMs = 30000;   // layout_check scales every form it checks twice and back
 
   { Grace added on top of the per-command timeout to form the MCP-side I/O deadline.
     The bridge worker itself answers ErrMainThreadBlocked at ~timeoutMs, so the MCP client must wait LONGER than that before declaring the target dead - a deadline equal to the command timeout would race the worker's own -32004 response. }

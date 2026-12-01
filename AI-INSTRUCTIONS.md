@@ -5,7 +5,7 @@
 > One line in the user's global `CLAUDE.md` points at this file (`README.md`, section "How to install it").
 >
 > **Two companion files lie in the same folder as this file:**
-> - `AI-INSTRUCTIONS - tool reference.md`: every argument, answer field and error of the fifteen tools.
+> - `AI-INSTRUCTIONS - tool reference.md`: every argument, answer field and error of the sixteen tools.
 >   Open it before you use a tool's options beyond the basics, or when a tool answers something this file does not explain.
 > - `AI-INSTRUCTIONS - troubleshooting.md`: open it when a call fails, the target does not answer, or the MCP tools are not available.
 

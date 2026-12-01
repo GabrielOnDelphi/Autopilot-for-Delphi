@@ -277,6 +277,7 @@
         <DCCReference Include="Autopilot.Mcp.Tool.DismissDialog.pas"/>
         <DCCReference Include="Autopilot.Mcp.Tool.SendKeys.pas"/>
         <DCCReference Include="Autopilot.Mcp.Tool.CallMethod.pas"/>
+        <DCCReference Include="Autopilot.Mcp.Tool.LayoutCheck.pas"/>
         <BuildConfiguration Include="Base">
             <Key>Base</Key>
         </BuildConfiguration>

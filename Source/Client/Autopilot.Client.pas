@@ -245,7 +245,10 @@ begin
   else
     if ACmd = 'screenshot'
     then Result := DefaultTimeoutScreenshotMs
-    else Result := DefaultTimeoutListMs;
+    else
+      if ACmd = 'layout_check'
+      then Result := DefaultTimeoutLayoutCheckMs
+      else Result := DefaultTimeoutListMs;
 end;
 
 

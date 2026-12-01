@@ -1,16 +1,17 @@
 ﻿unit Autopilot.Bridge.Vcl;
 
 {=============================================================================================================
-   2026.11.30
+   2026.12.01
    www.GabrielMoraru.com
 --------------------------------------------------------------------------------------------------------------
    Public bridge interface for VCL target projects (Windows only)
 --------------------------------------------------------------------------------------------------------------
    - Paths resolve through the Owner tree first, then through the visual parent tree (re-parented controls)
    - StartBridge / StopBridge / IsBridgeRunning; real bodies only when AUTOPILOT is defined
-   - Full VCL dispatcher, 13 bridge commands: list_tree, click, get_text, set_text, set_checked, set_property, read_property, screenshot, execute_action, set_keep_awake, dismiss_dialog, send_keys, call_method.
-     The MCP server's 15 tools are these 13 plus attach and wait_for, which the MCP server handles itself
+   - Full VCL dispatcher, 14 bridge commands: list_tree, click, get_text, set_text, set_checked, set_property, read_property, screenshot, execute_action, set_keep_awake, dismiss_dialog, send_keys, call_method, layout_check.
+     The MCP server's 16 tools are these 14 plus attach and wait_for, which the MCP server handles itself
    - call_method runs the app commands registered with Autopilot.Bridge.Commands (RTL only, shared with the FMX twin)
+   - layout_check: checks a form's layout at 144 and 192 PPI on a 96 PPI screen (ScaleForPPI), or leaves one form scaled to a given PPI
    - list_tree: a form with a published string property AutopilotGuide gets its text as the field guide of the form's node
    - list_tree: optional filters form (one form's nodes) and formsOnly (only the form nodes), for a large app such as the Delphi IDE
    - list_tree: optional x, y with form: the control at that pixel of the form's screenshot
@@ -54,7 +55,8 @@ uses
   Winapi.Windows, Winapi.Messages,
   System.SysUtils, System.SyncObjs, System.JSON, System.Rtti, System.TypInfo, System.Types,
   System.NetEncoding, System.UITypes, System.UIConsts,
-  Vcl.Forms, Vcl.Controls, Vcl.StdCtrls, Vcl.ExtCtrls, Vcl.Graphics, Vcl.Imaging.PngImage, Vcl.Menus, Vcl.CheckLst,
+  System.Generics.Collections,   // inlines TJSONArray.Count/Items
+  Vcl.Forms, Vcl.Controls, Vcl.StdCtrls, Vcl.ExtCtrls, Vcl.Graphics, Vcl.Imaging.PngImage, Vcl.Menus, Vcl.CheckLst, Vcl.ComCtrls,
   Autopilot.Bridge.Core, Autopilot.Bridge.Log, Autopilot.Bridge.NamedPipe, Autopilot.Bridge.NativeDialogs, Autopilot.Bridge.Worker, Autopilot.Bridge.Commands;
 {$ELSE}
 uses
@@ -4480,6 +4482,559 @@ begin
 end;
 
 
+{ layout_check -------------------------------------------------------------------------------------------
+  Shows on a 96 PPI screen what a form looks like at 150 % and 200 % Windows scale.
+  The form is scaled with TCustomForm.ScaleForPPI, the routine VCL itself calls when a form moves to a monitor with another scale (WMDpiChanged, Vcl.Forms.pas). }
+
+const
+  LayoutTolerance  = 2;     // Pixels. A scale round trip (96 -> 144 -> 96) moves controls by about 2 px
+  LayoutMinPPI     = 48;
+  LayoutMaxPPI     = 480;
+  LayoutMaxListed  = 200;   // Fault entries in one answer; more sets truncated:true
+
+type
+  TCustomLabelAccess = class(TCustomLabel);   // breaks protected scope for AutoSize and WordWrap
+
+  { One layout fault. Kind + Control is the key that compares the faults of two scales. }
+  TLayoutFault = record
+    Kind        : String;    // OUTSIDE, OVERLAP, TEXT_WIDE, TEXT_TALL
+    Control     : String;
+    Detail      : String;
+    NotVisible  : Boolean;   // the control itself has Visible = False
+    HiddenParent: Boolean;   // a parent below the form is hidden: listed, not counted
+  end;
+  TLayoutFaults = TArray<TLayoutFault>;
+
+
+{ Scales a form to APPI and keeps its current client size (scaled), not its DFM size.
+  A Width or Height set at run time puts sfWidth/sfHeight into ScalingFlags; ScaleForPPI then scales the DFM size instead (TCustomForm.ScaleForPPIRect, Vcl.Forms.pas),
+  so the flags are removed first, and the client size is set afterwards.
+  Same PPI: ScaleForPPIRect would reset the client size to the DFM size, so nothing is done.
+  Returns FALSE when VCL did not scale the form: Scaled = False, or a parented form with no handle (TCustomForm.ScaleForPPI, Vcl.Forms.pas). }
+function ScaleFormKeepSize(AForm: TCustomForm; APPI: Integer): Boolean;
+var
+  OldPPI, OldClientW, OldClientH: Integer;
+begin
+  Assert(GetCurrentThreadId = MainThreadID, 'ScaleFormKeepSize: VCL touched off the main thread');
+  OldPPI := AForm.PixelsPerInch;
+  if APPI = OldPPI then EXIT(TRUE);
+
+  OldClientW := AForm.ClientWidth;
+  OldClientH := AForm.ClientHeight;
+  TControlAccess(AForm).ScalingFlags := TControlAccess(AForm).ScalingFlags - [sfWidth, sfHeight];
+  AForm.ScaleForPPI(APPI);
+  if AForm.PixelsPerInch <> APPI then EXIT(FALSE);
+  AForm.ClientWidth  := MulDiv(OldClientW, APPI, OldPPI);
+  AForm.ClientHeight := MulDiv(OldClientH, APPI, OldPPI);
+  Result := TRUE;
+end;
+
+
+{ The control's place in the visual tree: Form.Panel1.Button1.
+  An unnamed control gets <Class#N>, N = its index among the siblings of the same class (from 1), so two unnamed labels of one panel get two keys.
+  ScaleForPPI never reorders Controls[], so the same control gets the same name at every scale. }
+function LayoutName(ACtrl: TControl): String;
+var
+  i, N: Integer;
+  Parent: TWinControl;
+begin
+  if ACtrl.Name <> ''
+  then Result := ACtrl.Name
+  else
+    begin
+      N := 0;
+      Parent := ACtrl.Parent;
+      if Parent <> NIL then
+        for i := 0 to Parent.ControlCount - 1 do
+          begin
+            if Parent.Controls[i].ClassType = ACtrl.ClassType then Inc(N);
+            if Parent.Controls[i] = ACtrl then Break;
+          end;
+      Result := '<' + ACtrl.ClassName + '#' + IntToStr(N) + '>';
+    end;
+  if ACtrl.Parent <> NIL
+  then Result := LayoutName(ACtrl.Parent) + '.' + Result;
+end;
+
+
+{ TRUE when a parent of ACtrl below its form has Visible = False, so ACtrl does not show even with its own Visible = TRUE.
+  A tab sheet counts as hidden only when its tab is hidden: the page control hides every sheet but the active one (TPageControl.ChangeActivePage, Vcl.ComCtrls.pas). }
+function LayoutHiddenParent(ACtrl: TControl): Boolean;
+var
+  P: TWinControl;
+begin
+  P := ACtrl.Parent;
+  while (P <> NIL) and not (P is TCustomForm) do
+    begin
+      if P is TTabSheet then
+        begin
+          if not TTabSheet(P).TabVisible then EXIT(TRUE);
+        end
+      else
+        if not P.Visible then EXIT(TRUE);
+      P := P.Parent;
+    end;
+  Result := FALSE;
+end;
+
+
+{ Every window of the form gets its handle, so TWinControl.AlignControl (it exits without a handle) arranges the aligned controls.
+  A control with Visible = False gets a window without WS_VISIBLE: nothing comes on screen. }
+procedure LayoutHandles(ACtrl: TWinControl);
+var
+  i: Integer;
+begin
+  ACtrl.HandleNeeded;
+  for i := 0 to ACtrl.ControlCount - 1 do
+    if ACtrl.Controls[i] is TWinControl
+    then LayoutHandles(TWinControl(ACtrl.Controls[i]));
+end;
+
+
+procedure LayoutRealign(ACtrl: TWinControl);
+var
+  i: Integer;
+begin
+  ACtrl.Realign;
+  for i := 0 to ACtrl.ControlCount - 1 do
+    if ACtrl.Controls[i] is TWinControl
+    then LayoutRealign(TWinControl(ACtrl.Controls[i]));
+end;
+
+
+{ Width and height of the control's caption in its own font, in pixels. AMaxWidth > 0 wraps the text at that width. }
+function LayoutTextSize(ACtrl: TControl; AMaxWidth: Integer): TSize;
+var
+  DC: HDC;
+  OldFont: HGDIOBJ;
+  R: TRect;
+  Text: String;
+begin
+  Text := StripHotkey(TControlAccess(ACtrl).Caption);
+  Result.cx := 0;
+  Result.cy := 0;
+  DC := GetDC(0);
+  try
+    OldFont := SelectObject(DC, TControlAccess(ACtrl).Font.Handle);
+    try
+      if AMaxWidth > 0 then
+        begin
+          R := Rect(0, 0, AMaxWidth, 0);
+          DrawText(DC, PChar(Text), Length(Text), R, DT_CALCRECT or DT_WORDBREAK or DT_NOPREFIX);
+          Result.cx := R.Width;
+          Result.cy := R.Height;
+        end
+      else
+        GetTextExtentPoint32(DC, PChar(Text), Length(Text), Result);
+    finally
+      SelectObject(DC, OldFont);
+    end;
+  finally
+    ReleaseDC(0, DC);
+  end;
+end;
+
+
+procedure AddLayoutFault(var AFaults: TLayoutFaults; const AKind, AControl, ADetail: String; ANotVisible, AHiddenParent: Boolean);
+var
+  F: TLayoutFault;
+begin
+  F.Kind         := AKind;
+  F.Control      := AControl;
+  F.Detail       := ADetail;
+  F.NotVisible   := ANotVisible;
+  F.HiddenParent := AHiddenParent;
+  AFaults := AFaults + [F];
+end;
+
+
+{ Collects the faults of ACtrl and of all its children: a control outside its parent's client area, two visible siblings that overlap, a caption larger than its control. }
+procedure CollectLayoutFaults(ACtrl: TControl; APPI: Integer; var AFaults: TLayoutFaults);
+var
+  R, Overlap: TRect;
+  Excess, Need, i, j: Integer;
+  Size: TSize;
+  NotVisible, HiddenParent: Boolean;
+  Parent: TWinControl;
+  A, B: TControl;
+  NameA, NameB, Tmp: String;
+begin
+  NotVisible   := not ACtrl.Visible;
+  HiddenParent := LayoutHiddenParent(ACtrl);
+
+  { # Leaves the client area of its parent }
+  if (ACtrl.Parent <> NIL) and not (ACtrl.Parent is TScrollBox) then
+    begin
+      R := ACtrl.BoundsRect;
+      Excess := R.Right - ACtrl.Parent.ClientWidth;
+      if R.Bottom - ACtrl.Parent.ClientHeight > Excess then Excess := R.Bottom - ACtrl.Parent.ClientHeight;
+      if -R.Left > Excess then Excess := -R.Left;
+      if -R.Top  > Excess then Excess := -R.Top;
+      if Excess > LayoutTolerance
+      then AddLayoutFault(AFaults, 'OUTSIDE', LayoutName(ACtrl),
+             IntToStr(Excess) + ' px outside its parent: bounds ' + IntToStr(R.Left) + ',' + IntToStr(R.Top) + ',' + IntToStr(R.Right) + ',' + IntToStr(R.Bottom) +
+             ', parent client ' + IntToStr(ACtrl.Parent.ClientWidth) + ' x ' + IntToStr(ACtrl.Parent.ClientHeight), NotVisible, HiddenParent);
+    end;
+
+  { # Caption larger than the control }
+  if (ACtrl is TCustomLabel) and not TCustomLabelAccess(ACtrl).AutoSize then
+    begin
+      if TCustomLabelAccess(ACtrl).WordWrap then
+        begin
+          Size := LayoutTextSize(ACtrl, ACtrl.Width);
+          if Size.cy > ACtrl.Height + LayoutTolerance
+          then AddLayoutFault(AFaults, 'TEXT_TALL', LayoutName(ACtrl), 'text needs ' + IntToStr(Size.cy) + ' px height, label has ' + IntToStr(ACtrl.Height), NotVisible, HiddenParent);
+        end
+      else
+        begin
+          Size := LayoutTextSize(ACtrl, 0);
+          if Size.cx > ACtrl.Width + LayoutTolerance
+          then AddLayoutFault(AFaults, 'TEXT_WIDE', LayoutName(ACtrl), 'text needs ' + IntToStr(Size.cx) + ' px, label has ' + IntToStr(ACtrl.Width), NotVisible, HiddenParent);
+        end;
+    end
+  else
+    if (ACtrl is TCustomCheckBox) or (ACtrl is TRadioButton) or (ACtrl is TButton) then
+      begin
+        Size := LayoutTextSize(ACtrl, 0);
+        if ACtrl is TButton
+        then Need := Size.cx + MulDiv(8, APPI, 96)     // the text margins of a push button
+        else Need := Size.cx + MulDiv(17, APPI, 96);   // the 13 px box (at 96 PPI) and the gap before the text
+        if Need > ACtrl.Width + LayoutTolerance
+        then AddLayoutFault(AFaults, 'TEXT_WIDE', LayoutName(ACtrl), 'text and box need ' + IntToStr(Need) + ' px, control has ' + IntToStr(ACtrl.Width), NotVisible, HiddenParent);
+      end;
+
+  if not (ACtrl is TWinControl) then EXIT;
+
+  { # Two visible children of this control that overlap }
+  Parent := TWinControl(ACtrl);
+  for i := 0 to Parent.ControlCount - 1 do
+    for j := i + 1 to Parent.ControlCount - 1 do
+      begin
+        A := Parent.Controls[i];
+        B := Parent.Controls[j];
+        if not A.Visible or not B.Visible then Continue;
+        if (A is TTabSheet) and (B is TTabSheet) then Continue;
+        if IntersectRect(Overlap, A.BoundsRect, B.BoundsRect) and (Overlap.Width > LayoutTolerance) and (Overlap.Height > LayoutTolerance) then
+          begin
+            NameA := LayoutName(A);
+            NameB := LayoutName(B);
+            if CompareText(NameA, NameB) > 0 then
+              begin
+                Tmp := NameA;
+                NameA := NameB;
+                NameB := Tmp;
+              end;
+            AddLayoutFault(AFaults, 'OVERLAP', NameA + ' + ' + NameB, IntToStr(Overlap.Width) + ' x ' + IntToStr(Overlap.Height) + ' px', FALSE, LayoutHiddenParent(A));
+          end;
+      end;
+
+  for i := 0 to Parent.ControlCount - 1 do
+    CollectLayoutFaults(Parent.Controls[i], APPI, AFaults);
+end;
+
+
+function LayoutFaultKey(const AFault: TLayoutFault): String;
+begin
+  Result := AFault.Kind + #9 + AFault.Control;
+end;
+
+
+function LayoutFaultJson(const AFault: TLayoutFault; APPI: Integer): TJSONObject;
+begin
+  Result := TJSONObject.Create;
+  if APPI > 0
+  then Result.AddPair('ppi', TJSONNumber.Create(APPI));
+  Result.AddPair('kind', AFault.Kind);
+  Result.AddPair('control', AFault.Control);
+  Result.AddPair('detail', AFault.Detail);
+  if AFault.NotVisible
+  then Result.AddPair('visible', TJSONBool.Create(FALSE));
+  if AFault.HiddenParent
+  then Result.AddPair('hiddenParent', TJSONBool.Create(TRUE));
+end;
+
+
+{ The body of CheckFormLayout: fills ANode, the form's node. }
+procedure CheckFormLayoutInto(AForm: TCustomForm; ANode: TJSONObject; var AListed: Integer; var ATruncated: Boolean; OUT AError: String);
+const
+  CheckPPIs: array[0..1] of Integer = (144, 192);
+var
+  Width96, Height96, PPI, WantW, WantH, i, NewCount, HiddenCount: Integer;
+  Base: TStringList;
+  Faults: TLayoutFaults;
+  OldArr, NewArr, Notes: TJSONArray;
+begin
+  AError := '';
+  ANode.AddPair('form', AForm.Name);
+  if AForm.PixelsPerInch <> 96 then
+    begin
+      AError := 'form ' + AForm.Name + ' is at ' + IntToStr(AForm.PixelsPerInch) + ' PPI; the check starts from 96. Call layout_check with ppi 96 first, or check it on a 96 PPI monitor';
+      EXIT;
+    end;
+
+  NewCount := 0;
+  HiddenCount := 0;
+  Base := TStringList.Create;
+  try
+    Base.Sorted := TRUE;
+    Base.Duplicates := dupIgnore;
+    LayoutHandles(AForm);
+    Width96  := AForm.ClientWidth;    // client size: Windows draws the frame at the screen's PPI, so the frame does not grow with ScaleForPPI
+    Height96 := AForm.ClientHeight;
+    ANode.AddPair('class', AForm.ClassName);
+    ANode.AddPair('visible', TJSONBool.Create(AForm.Visible));
+    ANode.AddPair('clientWidth', TJSONNumber.Create(Width96));
+    ANode.AddPair('clientHeight', TJSONNumber.Create(Height96));
+
+    { # Faults at 96 PPI: the base }
+    LayoutRealign(AForm);
+    Faults := NIL;
+    CollectLayoutFaults(AForm, 96, Faults);
+    OldArr := TJSONArray.Create;
+    ANode.AddPair('old', OldArr);
+    for i := 0 to High(Faults) do
+      begin
+        Base.Add(LayoutFaultKey(Faults[i]));
+        if AListed < LayoutMaxListed then
+          begin
+            OldArr.AddElement(LayoutFaultJson(Faults[i], 0));
+            Inc(AListed);
+          end
+        else ATruncated := TRUE;
+      end;
+    ANode.AddPair('oldFaults', TJSONNumber.Create(Base.Count));
+
+    { # Faults at 144 and 192 PPI that 96 does not have }
+    NewArr := TJSONArray.Create;
+    Notes  := TJSONArray.Create;
+    ANode.AddPair('faults', NewArr);
+    ANode.AddPair('notes', Notes);
+    { A minimized window gets no WM_SIZE when ScaleForPPI resizes it, so the form's OnResize code does not run (measured on the VCL demo: a fault planted in OnResize was found on the normal window, not on the minimized one). }
+    if AForm.HandleAllocated and IsIconic(AForm.Handle) then
+      begin
+        ANode.AddPair('minimized', TJSONBool.Create(TRUE));
+        Notes.Add('The form is minimized: its OnResize code does not run while it is scaled, so faults that OnResize code makes are not seen. Restore the window and check again');
+      end;
+    try
+      for PPI in CheckPPIs do
+        begin
+          if not ScaleFormKeepSize(AForm, PPI) then
+            begin
+              AError := 'form ' + AForm.Name + ' did not scale to ' + IntToStr(PPI) + ' PPI (Scaled = False, or a parented form with no window): its layout cannot be checked this way';
+              EXIT;
+            end;
+          LayoutRealign(AForm);
+
+          WantW := MulDiv(Width96,  PPI, 96);
+          WantH := MulDiv(Height96, PPI, 96);
+          if (Abs(AForm.ClientWidth - WantW) > WantW div 50) or (Abs(AForm.ClientHeight - WantH) > WantH div 50)
+          then Notes.Add('At ' + IntToStr(PPI) + ' PPI the client size is ' + IntToStr(AForm.ClientWidth) + ' x ' + IntToStr(AForm.ClientHeight) +
+                         ', not the expected ' + IntToStr(WantW) + ' x ' + IntToStr(WantH) + ' (Windows limits a window to about the screen size, or Constraints): faults at this PPI may come from that limit');
+
+          Faults := NIL;
+          CollectLayoutFaults(AForm, PPI, Faults);
+          for i := 0 to High(Faults) do
+            if Base.IndexOf(LayoutFaultKey(Faults[i])) < 0 then
+              begin
+                if Faults[i].HiddenParent
+                then Inc(HiddenCount)
+                else Inc(NewCount);
+                if AListed < LayoutMaxListed then
+                  begin
+                    NewArr.AddElement(LayoutFaultJson(Faults[i], PPI));
+                    Inc(AListed);
+                  end
+                else ATruncated := TRUE;
+              end;
+
+          ScaleFormKeepSize(AForm, 96);
+          AForm.ClientWidth  := Width96;   // the exact start size: Windows may have limited the scaled window to the screen size
+          AForm.ClientHeight := Height96;
+          LayoutRealign(AForm);
+        end;
+    finally
+      if AForm.PixelsPerInch <> 96 then
+        begin
+          ScaleFormKeepSize(AForm, 96);
+          AForm.ClientWidth  := Width96;
+          AForm.ClientHeight := Height96;
+          LayoutRealign(AForm);
+        end;
+    end;
+    ANode.AddPair('newFaults', TJSONNumber.Create(NewCount));
+    ANode.AddPair('hiddenParentFaults', TJSONNumber.Create(HiddenCount));
+  finally
+    FreeAndNil(Base);
+  end;
+end;
+
+
+{ Checks one form at 96, 144 and 192 PPI, from its current client size, and puts that size back afterwards, also when a check raises.
+  The faults at 96 are old (not HiDPI faults): only counted and listed in 'old'. A fault whose key is not among them is new.
+  AListed counts the fault entries of the whole answer; past LayoutMaxListed the entries are dropped and ATruncated is set.
+  Returns the form's node; AError <> '' when the form could not be checked (then the node holds only form and error). }
+function CheckFormLayout(AForm: TCustomForm; var AListed: Integer; var ATruncated: Boolean; OUT AError: String): TJSONObject;
+begin
+  Assert(GetCurrentThreadId = MainThreadID, 'CheckFormLayout: VCL touched off the main thread');
+  Result := TJSONObject.Create;
+  try
+    CheckFormLayoutInto(AForm, Result, AListed, ATruncated, AError);
+  except
+    FreeAndNil(Result);
+    raise;
+  end;
+end;
+
+
+{ layout_check: args.form (required): a form name, or '*' for every form in Screen.Forms that has a name.
+  Without args.ppi: checks the form(s) at 96, 144 and 192 PPI and answers the faults that the scale adds.
+  With args.ppi (48..480): scales the one form to that PPI and leaves it there, so a screenshot shows it; ppi 96 scales it back. }
+function HandleLayoutCheck(const AReq: TBridgeRequest): TBridgeResponse;
+var
+  FormVal, PPIVal: TJSONValue;
+  FormName, Err: String;
+  PPI64: Int64;
+  Form: TCustomForm;
+  Wrap, Node: TJSONObject;
+  Forms: TJSONArray;
+  i, Listed, TotalNew, OldPPI, OldW, OldH: Integer;
+  Truncated: Boolean;
+begin
+  Assert(GetCurrentThreadId = MainThreadID, 'HandleLayoutCheck must run on the main thread');
+  Result := Default(TBridgeResponse);
+  Result.Id := AReq.Id;
+  Result.Ok := FALSE;
+
+  FormVal := NIL;
+  PPIVal  := NIL;
+  if AReq.Args <> NIL then
+    begin
+      FormVal := AReq.Args.GetValue('form');
+      PPIVal  := AReq.Args.GetValue('ppi');
+    end;
+  if not (FormVal is TJSONString) or (TJSONString(FormVal).Value = '') then
+    begin
+      Result.ErrorCode := ErrInvalidRequest;
+      Result.ErrorMessage := 'layout_check requires args.form: a form name, or * for every form';
+      EXIT;
+    end;
+  FormName := TJSONString(FormVal).Value;
+
+  PPI64 := 0;
+  if (PPIVal <> NIL) and not (PPIVal is TJSONNull) then
+    if not TryJsonInt64(PPIVal, PPI64) or (PPI64 < LayoutMinPPI) or (PPI64 > LayoutMaxPPI) then
+      begin
+        Result.ErrorCode := ErrInvalidRequest;
+        Result.ErrorMessage := 'layout_check: args.ppi must be a whole number from ' + IntToStr(LayoutMinPPI) + ' to ' + IntToStr(LayoutMaxPPI);
+        EXIT;
+      end;
+
+  if (FormName = '*') and (PPI64 <> 0) then
+    begin
+      Result.ErrorCode := ErrInvalidRequest;
+      Result.ErrorMessage := 'layout_check: args.ppi scales one form; name the form instead of *';
+      EXIT;
+    end;
+
+  Form := NIL;
+  if FormName <> '*' then
+    begin
+      for i := 0 to Screen.FormCount - 1 do
+        if SameText(Screen.Forms[i].Name, FormName) then
+          begin
+            Form := Screen.Forms[i];
+            Break;
+          end;
+      if Form = NIL then
+        begin
+          CheckListTreeFormFilter(FormName, ScreenFormNames, Err);
+          Result.ErrorCode := ErrNotFound;
+          Result.ErrorMessage := StringReplace(Err, 'list_tree:', 'layout_check:', []);
+          EXIT;
+        end;
+    end;
+
+  { # ppi given: scale one form and leave it }
+  if PPI64 <> 0 then
+    begin
+      OldPPI := Form.PixelsPerInch;
+      OldW   := Form.Width;
+      OldH   := Form.Height;
+      if not ScaleFormKeepSize(Form, Integer(PPI64)) then
+        begin
+          Result.ErrorCode := ErrUnsupportedAction;
+          Result.ErrorMessage := 'layout_check: form ' + Form.Name + ' did not scale to ' + IntToStr(PPI64) + ' PPI (Scaled = False, or a parented form with no window)';
+          EXIT;
+        end;
+      Wrap := TJSONObject.Create;
+      Wrap.AddPair('form', Form.Name);
+      Wrap.AddPair('ppiBefore', TJSONNumber.Create(OldPPI));
+      Wrap.AddPair('ppi', TJSONNumber.Create(Form.PixelsPerInch));
+      Wrap.AddPair('widthBefore', TJSONNumber.Create(OldW));
+      Wrap.AddPair('heightBefore', TJSONNumber.Create(OldH));
+      Wrap.AddPair('width', TJSONNumber.Create(Form.Width));
+      Wrap.AddPair('height', TJSONNumber.Create(Form.Height));
+      Wrap.AddPair('visible', TJSONBool.Create(Form.Visible));
+      Result.Ok := TRUE;
+      Result.ResultJson := Wrap;
+      EXIT;
+    end;
+
+  { # Check one form or all }
+  Listed := 0;
+  TotalNew := 0;
+  Truncated := FALSE;
+  Wrap := TJSONObject.Create;
+  try
+    Forms := TJSONArray.Create;
+    Wrap.AddPair('forms', Forms);
+    if Form <> NIL then
+      begin
+        Node := CheckFormLayout(Form, Listed, Truncated, Err);
+        if Err <> '' then
+          begin
+            FreeAndNil(Node);
+            Result.ErrorCode := ErrUnsupportedAction;
+            Result.ErrorMessage := 'layout_check: ' + Err;
+            FreeAndNil(Wrap);
+            EXIT;
+          end;
+        Forms.AddElement(Node);
+      end
+    else
+      for i := 0 to Screen.FormCount - 1 do
+        if Screen.Forms[i].Name <> '' then
+          begin
+            try
+              Node := CheckFormLayout(Screen.Forms[i], Listed, Truncated, Err);
+              if Err <> ''
+              then Node.AddPair('error', Err);
+            except
+              on E: Exception do
+                begin
+                  BridgeLogWarn('bridge', 'layout_check ' + Screen.Forms[i].Name + ' raised ' + E.ClassName + ': ' + E.Message);
+                  Node := TJSONObject.Create;
+                  Node.AddPair('form', Screen.Forms[i].Name);
+                  Node.AddPair('error', E.ClassName + ': ' + E.Message);
+                end;
+            end;
+            Forms.AddElement(Node);
+          end;
+
+    for i := 0 to Forms.Count - 1 do
+      if TJSONObject(Forms.Items[i]).GetValue('newFaults') is TJSONNumber
+      then Inc(TotalNew, TJSONNumber(TJSONObject(Forms.Items[i]).GetValue('newFaults')).AsInt);
+    Wrap.AddPair('newFaults', TJSONNumber.Create(TotalNew));
+    Wrap.AddPair('truncated', TJSONBool.Create(Truncated));
+  except
+    FreeAndNil(Wrap);
+    raise;
+  end;
+  Result.Ok := TRUE;
+  Result.ResultJson := Wrap;
+end;
+
+
 function Dispatch(const AReq: TBridgeRequest): TBridgeResponse;
 begin
   Assert(GetCurrentThreadId = MainThreadID, 'Dispatch must run on the main thread');
@@ -4536,13 +5091,16 @@ begin
                           if SameText(AReq.Cmd, 'call_method')
                           then Result := HandleCallMethod(AReq)   // Autopilot.Bridge.Commands
                           else
-                            begin
-                              Result := Default(TBridgeResponse);
-                              Result.Id := AReq.Id;
-                              Result.Ok := FALSE;
-                              Result.ErrorCode := ErrUnsupportedAction;
-                              Result.ErrorMessage := 'unknown cmd: ' + AReq.Cmd;
-                            end;
+                            if SameText(AReq.Cmd, 'layout_check')
+                            then Result := HandleLayoutCheck(AReq)
+                            else
+                              begin
+                                Result := Default(TBridgeResponse);
+                                Result.Id := AReq.Id;
+                                Result.Ok := FALSE;
+                                Result.ErrorCode := ErrUnsupportedAction;
+                                Result.ErrorMessage := 'unknown cmd: ' + AReq.Cmd;
+                              end;
 end;
 
 

@@ -290,7 +290,10 @@ begin
         else
           if Req.Cmd = 'screenshot'
           then Timeout := DefaultTimeoutScreenshotMs
-          else Timeout := DefaultTimeoutListMs;
+          else
+            if Req.Cmd = 'layout_check'
+            then Timeout := DefaultTimeoutLayoutCheckMs
+            else Timeout := DefaultTimeoutListMs;
 
       BridgeLogInfo('bridge', 'in  id=' + IntToStr(Req.Id) + ' cmd=' + Req.Cmd + ' timeoutMs=' + IntToStr(Timeout));
       T0 := TThread.GetTickCount64;

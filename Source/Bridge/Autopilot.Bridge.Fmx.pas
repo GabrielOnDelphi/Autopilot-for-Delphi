@@ -3221,7 +3221,9 @@ begin
                               Result.Id := AReq.Id;
                               Result.Ok := FALSE;
                               Result.ErrorCode := ErrUnsupportedAction;
-                              Result.ErrorMessage := 'unknown cmd: ' + AReq.Cmd;
+                              if SameText(AReq.Cmd, 'layout_check')
+                              then Result.ErrorMessage := 'layout_check works on VCL targets only (it scales a form with the VCL routine TCustomForm.ScaleForPPI)'
+                              else Result.ErrorMessage := 'unknown cmd: ' + AReq.Cmd;
                             end;
 end;
 
