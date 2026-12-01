@@ -117,7 +117,7 @@ $InPanelText    = 'Inside the panel'
 $InPanelVisual  = $M.Panel + '.' + ($M.InPanel -split '\.')[-1]      # Form.Panel.Control: needs the visual-parent fallback of the path rule
 $CheckedProp    = $F.CheckedProp
 $FontSizeProp   = 'Font.Size'
-$ExpectedTools  = @('attach','click','dismiss_dialog','execute_action','get_text','list_tree','read_property','screenshot','send_keys','set_checked','set_keep_awake','set_property','set_text','wait_for','call_method')
+$ExpectedTools  = @('attach','click','dismiss_dialog','execute_action','get_text','list_tree','read_property','screenshot','send_keys','set_checked','set_keep_awake','set_property','set_text','wait_for','call_method','layout_check')
 
 $ExchangeFile   = Join-Path $OutDir "$OutPrefix$Framework exchange.txt"
 $ResultsFile    = Join-Path $OutDir "$OutPrefix$Framework results.txt"
@@ -514,8 +514,8 @@ try {
     $tl = Send 'tools/list' @{}
     $names = @($tl.result.tools | ForEach-Object { [string]$_.name } | Sort-Object)
     $want  = @($ExpectedTools | Sort-Object)
-    Case 'tools/list: the 15 tools' (($names.Count -eq 15) -and (($names -join ',') -eq ($want -join ','))) "15 tools: $($want -join ',')" "$($names.Count) tools: $($names -join ',')"
-    # MCP ToolAnnotations: the 6 tools that change nothing carry readOnlyHint = true, the other 9 carry no annotations at all.
+    Case 'tools/list: the 16 tools' (($names.Count -eq 16) -and (($names -join ',') -eq ($want -join ','))) "16 tools: $($want -join ',')" "$($names.Count) tools: $($names -join ',')"
+    # MCP ToolAnnotations: the 6 tools that change nothing carry readOnlyHint = true, the other 10 carry no annotations at all.
     $wantRO = @('attach','get_text','list_tree','read_property','screenshot','wait_for')
     $hasRO  = @($tl.result.tools | Where-Object { ($null -ne $_.PSObject.Properties['annotations']) -and ($_.annotations.readOnlyHint -eq $true) } | ForEach-Object { [string]$_.name } | Sort-Object)
     $anyAnn = @($tl.result.tools | Where-Object { $null -ne $_.PSObject.Properties['annotations'] } | ForEach-Object { [string]$_.name } | Sort-Object)
@@ -586,7 +586,7 @@ try {
       $withPid = @($tl.result.tools | Where-Object { ($null -ne $_.inputSchema.properties) -and ($null -ne $_.inputSchema.properties.PSObject.Properties['pid']) })
       $notInt  = @($withPid | Where-Object { [string]$_.inputSchema.properties.pid.type -ne 'integer' })
       $types   = @($withPid | ForEach-Object { "$($_.name)=$($_.inputSchema.properties.pid.type)" })
-      Case 'tools/list: the pid property of every tool has type integer' (($withPid.Count -eq 15) -and ($notInt.Count -eq 0)) '15 tools with a pid property, each of type integer' "$($withPid.Count) tools with pid, $($notInt.Count) not integer: $($types -join ', ')"
+      Case 'tools/list: the pid property of every tool has type integer' (($withPid.Count -eq 16) -and ($notInt.Count -eq 0)) '16 tools with a pid property, each of type integer' "$($withPid.Count) tools with pid, $($notInt.Count) not integer: $($types -join ', ')"
     }
     # Latin-1, Romanian, CJK and U+1F600 (the surrogate pair D83D DE00), built from code units: Windows PowerShell 5.1 reads a .ps1
     # without a byte order mark as ANSI, so this file holds no raw non-ASCII character.
@@ -1071,6 +1071,36 @@ try {
   Section 'set_keep_awake' {
     $r = Tool 'set_keep_awake' @{ pid = $script:TargetPid; enabled = $true }
     Case 'set_keep_awake: no-op on Windows' ((IsOk $r) -and ($r.J.result.applied -eq $false) -and ($r.J.result.platform -eq 'windows')) 'applied=false, platform=windows' (Describe $r)
+  }
+
+  Section 'layout_check' {
+    if ($IsVcl) {
+      $r = Tool 'layout_check' @{ pid = $script:TargetPid; form = 'NoSuchForm' }
+      ExpectCode 'layout_check: an unknown form' $r -32001
+      $r = Tool 'layout_check' @{ pid = $script:TargetPid; form = $M.Form; ppi = 20 }
+      ExpectCode 'layout_check: ppi below 48' $r -32600
+      $r = Tool 'layout_check' @{ pid = $script:TargetPid; form = '*'; ppi = 144 }
+      ExpectCode 'layout_check: ppi with form *' $r -32600
+      $w0 = Tool 'read_property' @{ pid = $script:TargetPid; path = $M.Form; propName = 'ClientWidth' }
+      $r = Tool 'layout_check' @{ pid = $script:TargetPid; form = $M.Form }
+      $node = $null
+      if (IsOk $r) { $node = @($r.J.result.forms)[0] }
+      Case 'layout_check: the main form at 96/144/192, no new faults' ((IsOk $r) -and ($null -ne $node) -and ([string]$node.form -ceq $M.Form) -and ($node.newFaults -eq 0) -and ($r.J.result.newFaults -eq 0) -and ($r.J.result.truncated -eq $false)) "ok, forms[0].form=$($M.Form), newFaults=0, truncated=false" (Describe $r)
+      $w1 = Tool 'read_property' @{ pid = $script:TargetPid; path = $M.Form; propName = 'ClientWidth' }
+      Case 'layout_check: the form keeps its client width' ((IsOk $w0) -and (IsOk $w1) -and ([string]$w0.J.result.value -eq [string]$w1.J.result.value)) "ClientWidth $($w0.J.result.value) before and after" "before: $(Describe $w0); after: $(Describe $w1)"
+      $r = Tool 'layout_check' @{ pid = $script:TargetPid; form = $M.Form; ppi = 144 }
+      Case 'layout_check ppi=144: the form stays scaled' ((IsOk $r) -and ($r.J.result.ppi -eq 144) -and ($r.J.result.ppiBefore -eq 96)) 'ok, ppiBefore=96, ppi=144' (Describe $r)
+      $r = Tool 'layout_check' @{ pid = $script:TargetPid; form = $M.Form; ppi = 96 }
+      Case 'layout_check ppi=96: the form is back at 96' ((IsOk $r) -and ($r.J.result.ppi -eq 96) -and ($r.J.result.ppiBefore -eq 144)) 'ok, ppiBefore=144, ppi=96' (Describe $r)
+      $w2 = Tool 'read_property' @{ pid = $script:TargetPid; path = $M.Form; propName = 'ClientWidth' }
+      Case 'layout_check ppi=96: the client width is back' ((IsOk $w0) -and (IsOk $w2) -and ([string]$w0.J.result.value -eq [string]$w2.J.result.value)) "ClientWidth $($w0.J.result.value)" "before: $(Describe $w0); after: $(Describe $w2)"
+      $r = Tool 'layout_check' @{ pid = $script:TargetPid; form = '*' }
+      $mainIn = (IsOk $r) -and (@($r.J.result.forms | Where-Object { [string]$_.form -ceq $M.Form }).Count -eq 1)
+      Case 'layout_check form=*: every named form, the main form among them' $mainIn "ok, forms[] holds $($M.Form)" (Describe $r)
+    } else {
+      $r = Tool 'layout_check' @{ pid = $script:TargetPid; form = $M.Form }
+      ExpectCode 'layout_check: VCL only, an FMX target answers -32005' $r -32005
+    }
   }
 
   Section 'modal recipe' {

@@ -384,7 +384,7 @@ begin
     Result_ := Root.GetValue('result') AS TJSONObject;
     Tools := Result_.GetValue('tools') AS TJSONArray;
     Assert.IsNotNull(Tools, 'result.tools missing');
-    Assert.AreEqual(15, Tools.Count, 'Tests.dpr links all fifteen tool units');
+    Assert.AreEqual(16, Tools.Count, 'Tests.dpr links all sixteen tool units');
   finally
     Root.Free;
   end;

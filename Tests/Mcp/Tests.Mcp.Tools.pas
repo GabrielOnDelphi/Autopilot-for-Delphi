@@ -439,7 +439,7 @@ begin
     Assert.IsNotNull(Result_, 'result missing');
     Tools := Result_.GetValue('tools') as TJSONArray;
     Assert.IsNotNull(Tools, 'result.tools missing');
-    Assert.AreEqual(15, Tools.Count, 'tool count');
+    Assert.AreEqual(16, Tools.Count, 'tool count');
     Assert.AreEqual('', FindNonAscii(Tools, 'tools'), 'non-ASCII character in the tool list');
   finally
     FreeAndNil(Root);
