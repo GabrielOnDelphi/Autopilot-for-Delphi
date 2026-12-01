@@ -161,6 +161,7 @@ type
     { Saves a PNG of a form ('frmMain') or of one control ('frmMain.pnlTop'). Path '' = the main form. }
     procedure Screenshot(const Path, PngFileName: String);
     { Polls get_text every ClientPollIntervalMs until the text equals Expected (TRUE) or TimeoutMs passes (FALSE).
+      get_text also reads a VCL DB grid (TDBGrid and its descendants): there Expected is compared with the whole grid text, the column titles and the rows.
       An error answer (a control that does not exist yet) does not end the wait; ETargetNotRunning, ETargetNotResponding and a protocol mismatch end it at once. }
     function  WaitForText(const Path, Expected: String; TimeoutMs: Cardinal = ClientWaitTimeoutMs): Boolean;
     { Any bridge command.
