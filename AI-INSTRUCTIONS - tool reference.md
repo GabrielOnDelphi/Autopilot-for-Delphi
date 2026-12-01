@@ -211,6 +211,19 @@ Errors: `-32001 not_found`, `-32003 control_disabled` (a disabled action), `-320
 Reads `Caption` / `Text` / `Lines.Text` via RTTI and returns the exact string, embedded `#10` newlines included.
 Use it, NOT `screenshot`, to check that a click produced the expected state.
 
+**A VCL DB grid** (`TDBGrid` and its descendants) has no `Text`: `get_text` answers what the grid shows.
+`text` holds one line per row (lines separated by `#10`, cells by Tab); the first line holds the column titles.
+Hidden columns are left out, and a Tab or line break inside a cell reads as a space.
+A cell is the field's `DisplayText`, the text the grid paints (an `OnGetText` handler runs).
+It is the field text, not the pixels: a grid with `DefaultDrawing` off shows only what its `OnDrawColumnCell` handler draws, which may differ.
+The answer also carries `rows`, the number of records the grid holds in its buffer (the rows it shows without scrolling; 0 for a closed dataset), and `currentRow`, the 0-based index of the current record among them (-1 when there is none).
+Reading moves no cursor, fetches nothing and fires no dataset event; to see other records, scroll the grid (`send_keys` `PageDown`) and read again.
+An `OnGetText` handler that raises ends the read: the answer is `-32603 internal_error` with the exception's class and message, and the current record stays where it was.
+While the dataset waits for a search key (state `dsSetKey`, after `SetKey` or `EditKey`), the grid holds one row: `rows` is 1 and `currentRow` 0.
+With a `TClientDataSet` that row shows the key being typed, not a stored record; other dataset classes were not checked.
+`list_tree` gives a grid no `text` field.
+FMX grids are not read.
+
 On a VCL `TEdgeBrowser` it returns the text of the web page (`document.body.innerText`), the whole page.
 The application waits until the page answers: while the page runs a long script, the call answers `-32004 main_thread_blocked`. Do not send it again; it ends when the page is free.
 `wait_for` on a `TEdgeBrowser` reads the page the same way at every poll, and goes on polling after a `-32004`.
@@ -338,6 +351,7 @@ A grayed item reads `false`.
 Reads the control's `Text`/`Caption` every `pollIntervalMs` (default 100) until it equals `expectedText` exactly, or `timeoutMs` (default 10000) runs out.
 Use it after starting asynchronous work (a `TTask`, a database query, a Win32 timer).
 Only `Text`/`Caption` can be polled; read other properties (`Checked`, `Enabled`) with `read_property`.
+It polls `get_text`, so on a VCL DB grid `expectedText` is compared with the whole grid text (titles and rows): rarely useful, wait on a label or a status text instead.
 
 Answer: `{matched, currentValue, expectedValue, pollCount}`.
 `matched: false` means only that the deadline passed while the target kept answering; `currentValue` holds the last value seen (a reportable state, not an error), so branch on the field.
