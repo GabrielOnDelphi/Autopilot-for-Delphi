@@ -1,13 +1,14 @@
 unit Tests.Bridge.SendKeys;
 
 {=============================================================================================================
-   2026.10.12
+   2026.12.05
    www.GabrielMoraru.com
 --------------------------------------------------------------------------------------------------------------
    - DUnitX tests for the VCL bridge command send_keys: OnKeyDown with the Shift state of a chord, typed text
      (one OnKeyPress per character), an action ShortCut, the Default button on Enter, the Cancel button on
-     Escape, an unknown key name, a disabled control, a control that cannot take the focus, and the keyboard
-     state restored after the call.
+     Escape, an unknown key name, a disabled control, a control that cannot take the focus, the keyboard
+     state restored after the call, and text typed into an editing TStringGrid (the grid posts each
+     character to its in-place editor, a child window).
    - Two synthetic forms, shown off-screen with WS_EX_NOACTIVATE (a control must be showing to take the focus,
      and the forms must not take the focus from the user's own window).
    - Every test talks to the bridge over a real pipe, through TBridgeTestClient.
@@ -43,6 +44,7 @@ type
     [Test] procedure Test_SendKeys_DisabledControlRejected;
     [Test] procedure Test_SendKeys_LabelCannotTakeFocus;
     [Test] procedure Test_SendKeys_CtrlIsUpAfterTheCall;
+    [Test] procedure Test_SendKeys_TextIntoEditingStringGridLandsInCell;
     [Test] procedure Test_Click_ModeMessageOnMinimizedForm;
   end;
 
@@ -52,7 +54,7 @@ implementation
 uses
   Winapi.Windows, Winapi.Messages,
   System.SysUtils, System.Classes, System.JSON, System.Actions, System.UITypes,
-  Vcl.Controls, Vcl.StdCtrls, Vcl.ActnList, Vcl.Menus,
+  Vcl.Controls, Vcl.StdCtrls, Vcl.ActnList, Vcl.Menus, Vcl.Grids,
   Autopilot.Bridge.Core, Autopilot.Bridge.Vcl,
   Bridge.TestClient, Bridge.Tests;
 
@@ -90,6 +92,7 @@ type
   TKeysActionForm = class(TQuietForm)
   public
     EdtAct    : TEdit;
+    GrdCells  : TStringGrid;   // goEditing; on this form because it has no Default button that Enter would click
     ActList   : TActionList;
     ActSave   : TAction;       // ShortCut Ctrl+S
     SaveRuns  : Integer;
@@ -196,6 +199,16 @@ begin
   EdtAct.Name   := 'edtAct';
   EdtAct.Parent := Self;
   EdtAct.Text   := '';     // a TEdit created in code takes its Name as Text
+
+  GrdCells := TStringGrid.Create(Self);
+  GrdCells.Name      := 'grdCells';
+  GrdCells.Parent    := Self;
+  GrdCells.Top       := 30;
+  GrdCells.ColCount  := 2;
+  GrdCells.RowCount  := 2;
+  GrdCells.FixedCols := 0;
+  GrdCells.FixedRows := 0;
+  GrdCells.Options   := GrdCells.Options + [goEditing];
 
   ActList := TActionList.Create(Self);
   ActList.Name := 'alKeys';
@@ -321,6 +334,10 @@ begin
   F.OkClicks        := 0;
   F.CancelClicks    := 0;
   TKeysActionForm(FAct).SaveRuns := 0;
+  TKeysActionForm(FAct).GrdCells.EditorMode := FALSE;
+  TKeysActionForm(FAct).GrdCells.Col        := 0;
+  TKeysActionForm(FAct).GrdCells.Row        := 0;
+  TKeysActionForm(FAct).GrdCells.Cells[0, 0] := '';
 
   StartBridgeOnPipe(FPipeName);
 end;
@@ -461,6 +478,20 @@ begin
   Assert.IsTrue(F.LastShift * [ssCtrl, ssShift] = [ssCtrl, ssShift], 'the chord must reach OnKeyDown with Ctrl and Shift');
   Assert.AreEqual(0, Integer(GetKeyState(VK_CONTROL) and $8000), 'Ctrl must be up after send_keys');
   Assert.AreEqual(0, Integer(GetKeyState(VK_SHIFT) and $8000), 'Shift must be up after send_keys');
+end;
+
+
+{ An editing TStringGrid does not type a character itself: TCustomGrid.WMChar posts it to its in-place editor, a child window of the grid (ShowEditorChar, Vcl.Grids.pas).
+  PeekMessage with the grid's handle also returns messages of the grid's children, so the bridge once sent that character back to the grid, which posted it again: the main thread looped for ever.
+  Each character must land in the cell exactly once, and the call must return. }
+procedure TSendKeysTests.Test_SendKeys_TextIntoEditingStringGridLandsInCell;
+var
+  Grid: TStringGrid;
+begin
+  Grid := TKeysActionForm(FAct).GrdCells;
+  Assert.AreEqual('KeysActionForm.grdCells', SendKeysOk(FPipeName, 'KeysActionForm.grdCells', 'Enter', 'Ab-1'), 'target');
+  Assert.AreEqual('Ab-1', Grid.Cells[0, 0], 'the typed text must land in the current cell, each character once');
+  Assert.IsFalse(Grid.EditorMode, 'Enter must reach the grid and close the in-place editor (TCustomGrid.KeyPress, Vcl.Grids.pas)');
 end;
 
 
