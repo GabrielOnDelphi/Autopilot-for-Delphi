@@ -4242,10 +4242,12 @@ end;
   The modifiers are pressed only in this thread's keyboard state (SetKeyboardState), so GetKeyState - which KeyDataToShiftState and ShortCut matching read - sees them.
   The old state is restored in a finally.
   No window is activated or raised. }
+procedure DeliverPostedChars(AWnd: HWND); forward;
+
 procedure SendChordToWindow(AWnd: HWND; const AChord: TKeyChord);
 var
   Saved, State: TKeyboardState;
-  Msg, CharMsg: TMsg;
+  Msg: TMsg;
   DownMsg, UpMsg: UINT;
   Down, Up: NativeUInt;
   UseSys: Boolean;
@@ -4255,13 +4257,6 @@ var
     if APressed
     then State[AVk] := State[AVk] or $80
     else State[AVk] := State[AVk] and $7F;
-  end;
-
-  procedure DeliverChars(AFirst, ALast: UINT);
-  begin
-    while IsWindow(AWnd) and PeekMessageW(CharMsg, AWnd, AFirst, ALast, PM_REMOVE) do
-      if SendMessageW(AWnd, CN_BASE + CharMsg.message, CharMsg.wParam, CharMsg.lParam) = 0
-      then SendMessageW(AWnd, CharMsg.message, CharMsg.wParam, CharMsg.lParam);
   end;
 
 begin
@@ -4311,8 +4306,7 @@ begin
               Msg.wParam  := AChord.Key;
               Msg.lParam  := LPARAM(Down);
               TranslateMessage(Msg);
-              DeliverChars(WM_CHAR, WM_DEADCHAR);
-              DeliverChars(WM_SYSCHAR, WM_SYSDEADCHAR);
+              DeliverPostedChars(AWnd);
             end;
         end;
 
@@ -4328,6 +4322,45 @@ begin
   finally
     SetKeyboardState(Saved);
   end;
+end;
+
+
+{ Delivers the character messages waiting in this thread's queue for AWnd or for one of its child windows, each to the window it was posted to, the way TApplication.ProcessMessage would: first CN_BASE + message to the nearest VCL control (TApplication.IsKeyMsg, Vcl.Forms.pas), then, if that control did not take it, the message itself.
+  PeekMessage with a window handle also returns the messages of that window's children ("or any of its children as specified by the IsChild function", https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-peekmessagew).
+  So a message must go to CharMsg.hwnd, never to AWnd: an editing TStringGrid posts each typed character to its in-place editor (TCustomGrid.ShowEditorChar, Vcl.Grids.pas); sent back to the grid, the character was posted again, and the main thread looped for ever.
+  MaxChars ends the loop when a handler posts a new character for each one it gets. }
+procedure DeliverPostedChars(AWnd: HWND);
+const
+  MaxChars = 1000;
+var
+  CharMsg: TMsg;
+  KeyWnd: HWND;
+  Count: Integer;
+
+  function takeNext: Boolean;
+  begin
+    Result := PeekMessageW(CharMsg, AWnd, WM_CHAR, WM_DEADCHAR, PM_REMOVE)
+           or PeekMessageW(CharMsg, AWnd, WM_SYSCHAR, WM_SYSDEADCHAR, PM_REMOVE);
+  end;
+
+begin
+  Count := 0;
+  while (Count < MaxChars) and IsWindow(AWnd) and takeNext do
+    begin
+      Inc(Count);
+      if not IsWindow(CharMsg.hwnd) then Continue;
+      KeyWnd := CharMsg.hwnd;
+      while (KeyWnd <> 0) and not IsVCLControl(KeyWnd) do
+        KeyWnd := GetParent(KeyWnd);
+      if KeyWnd = 0
+      then KeyWnd := CharMsg.hwnd;
+      if SendMessageW(KeyWnd, CN_BASE + CharMsg.message, CharMsg.wParam, CharMsg.lParam) = 0
+      then
+        if IsWindow(CharMsg.hwnd)
+        then SendMessageW(CharMsg.hwnd, CharMsg.message, CharMsg.wParam, CharMsg.lParam);
+    end;
+  if Count >= MaxChars
+  then BridgeLogWarn('bridge', 'send_keys: stopped after ' + IntToStr(MaxChars) + ' character messages: a handler posts a new character for each one it gets');
 end;
 
 
@@ -4347,10 +4380,14 @@ begin
       SendChordToWindow(AWnd, Chord);
     end
   else
-    if SendMessageW(AWnd, CN_CHAR, Ord(ACh), 1) = 0
-    then
+    begin
+      if SendMessageW(AWnd, CN_CHAR, Ord(ACh), 1) = 0
+      then
+        if IsWindow(AWnd)
+        then SendMessageW(AWnd, WM_CHAR, Ord(ACh), 1);
       if IsWindow(AWnd)
-      then SendMessageW(AWnd, WM_CHAR, Ord(ACh), 1);
+      then DeliverPostedChars(AWnd);   // the character the control posted on (a grid to its in-place editor) arrives now, before the next key
+    end;
 end;
 
 
