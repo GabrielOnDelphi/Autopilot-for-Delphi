@@ -1,15 +1,16 @@
 unit Tests.Bridge.SendKeys;
 
 {=============================================================================================================
-   2026.12.05
+   2026.12.07
    www.GabrielMoraru.com
 --------------------------------------------------------------------------------------------------------------
    - DUnitX tests for the VCL bridge command send_keys: OnKeyDown with the Shift state of a chord, typed text
      (one OnKeyPress per character), an action ShortCut, the Default button on Enter, the Cancel button on
      Escape, an unknown key name, a disabled control, a control that cannot take the focus, the keyboard
-     state restored after the call, and text typed into an editing TStringGrid (the grid posts each
-     character to its in-place editor, a child window).
-   - Two synthetic forms, shown off-screen with WS_EX_NOACTIVATE (a control must be showing to take the focus,
+     state restored after the call, text typed into an editing TStringGrid (the grid posts each
+     character to its in-place editor, a child window), and Alt+F4 that closes an open modal form
+     (path on the form, path on one of its controls, no path).
+   - Two synthetic forms, and a modal form opened per Alt+F4 test, shown off-screen with WS_EX_NOACTIVATE (a control must be showing to take the focus,
      and the forms must not take the focus from the user's own window).
    - Every test talks to the bridge over a real pipe, through TBridgeTestClient.
 =============================================================================================================}
@@ -45,6 +46,9 @@ type
     [Test] procedure Test_SendKeys_LabelCannotTakeFocus;
     [Test] procedure Test_SendKeys_CtrlIsUpAfterTheCall;
     [Test] procedure Test_SendKeys_TextIntoEditingStringGridLandsInCell;
+    [Test] procedure Test_SendKeys_AltF4_PathOnModalForm_ClosesIt;
+    [Test] procedure Test_SendKeys_AltF4_PathOnEditOfModalForm_ClosesIt;
+    [Test] procedure Test_SendKeys_AltF4_NoPath_GoesToTheModalForm;
     [Test] procedure Test_Click_ModeMessageOnMinimizedForm;
   end;
 
@@ -53,7 +57,7 @@ implementation
 
 uses
   Winapi.Windows, Winapi.Messages,
-  System.SysUtils, System.Classes, System.JSON, System.Actions, System.UITypes,
+  System.SysUtils, System.Classes, System.SyncObjs, System.JSON, System.Actions, System.UITypes,
   Vcl.Controls, Vcl.StdCtrls, Vcl.ActnList, Vcl.Menus, Vcl.Grids,
   Autopilot.Bridge.Core, Autopilot.Bridge.Vcl,
   Bridge.TestClient, Bridge.Tests;
@@ -98,6 +102,28 @@ type
     SaveRuns  : Integer;
     constructor Create(AOwner: TComponent); override;
     procedure ActSaveExecute(Sender: TObject);
+  end;
+
+  { The form that the Alt+F4 tests open with ShowModal. Never activated (TQuietForm), as the modal form of an app that is not the foreground app. }
+  TKeysModalForm = class(TQuietForm)
+  private
+    procedure WMSysCommand(var Message: TWMSysCommand); message WM_SYSCOMMAND;
+  public
+    EdtModal : TEdit;
+    CloseCmds: Integer;   // WM_SYSCOMMAND SC_CLOSE messages that reached this form
+    OnShown  : TProc;
+    constructor Create(AOwner: TComponent); override;
+    procedure FormShown(Sender: TObject);
+  end;
+
+  { What one Alt+F4, sent to an open modal form, did. }
+  TAltF4Outcome = record
+    Shown       : Boolean;   // the modal form opened
+    Error       : String;    // not empty: send_keys did not answer ok
+    Target      : String;    // the 'target' field of the answer
+    ClosedByKeys: Boolean;   // ShowModal returned before the test had to post WM_CLOSE
+    ModalRes    : Integer;
+    CloseCmds   : Integer;
   end;
 
 
@@ -227,6 +253,37 @@ begin
 end;
 
 
+constructor TKeysModalForm.Create(AOwner: TComponent);
+begin
+  inherited CreateNew(AOwner);
+  Name     := 'KeysModalForm';
+  Caption  := 'Keys modal';
+  Position := poDesigned;
+  SetBounds(-20000, -20000, 300, 200);
+
+  EdtModal := TEdit.Create(Self);
+  EdtModal.Name   := 'edtModal';
+  EdtModal.Parent := Self;
+  EdtModal.Text   := '';
+  OnShow := FormShown;
+end;
+
+
+procedure TKeysModalForm.FormShown(Sender: TObject);
+begin
+  if Assigned(OnShown)
+  then OnShown();
+end;
+
+
+procedure TKeysModalForm.WMSysCommand(var Message: TWMSysCommand);
+begin
+  if Message.CmdType and $FFF0 = SC_CLOSE
+  then Inc(CloseCmds);
+  inherited;
+end;
+
+
 { Helpers --------------------------------------------------------------- }
 
 function KeysArgs(const APath, AKeys, AText: String): TJSONObject;
@@ -303,6 +360,121 @@ begin
   finally
     FreeAndNil(Root);
   end;
+end;
+
+
+{ Opens a TKeysModalForm with ShowModal from a queued procedure (the way a click with mode=message opens one), sends Alt+F4 to APath (empty = no path) and reports what happened.
+  A form that Alt+F4 left open is closed with WM_CLOSE, so the test cannot hang inside ShowModal. }
+function AltF4OnModal(const APipeName, APath: String): TAltF4Outcome;
+var
+  ShownEvent, ClosedEvent: TEvent;
+  PipeName, Path, Target, Error: String;
+  ModalHwnd: HWND;
+  ModalRes, CloseCmds: Integer;
+  WasShown, ClosedByKeys: Boolean;
+begin
+  PipeName     := APipeName;
+  Path         := APath;
+  Target       := '';
+  Error        := '';
+  ModalHwnd    := 0;
+  ModalRes     := 0;
+  CloseCmds    := 0;
+  WasShown     := FALSE;
+  ClosedByKeys := FALSE;
+  ShownEvent  := TEvent.Create(NIL, TRUE, FALSE, '');
+  ClosedEvent := TEvent.Create(NIL, TRUE, FALSE, '');
+  try
+    TThread.ForceQueue(NIL,
+      procedure
+      var Modal: TKeysModalForm;
+      begin
+        Modal := TKeysModalForm.Create(NIL);
+        try
+          Modal.OnShown :=
+            procedure
+            begin
+              ModalHwnd := Modal.Handle;   // written before the event is set, so the worker reads it after its WaitFor
+              ShownEvent.SetEvent;
+            end;
+          ModalRes  := Modal.ShowModal;
+          CloseCmds := Modal.CloseCmds;
+        finally
+          FreeAndNil(Modal);
+          ClosedEvent.SetEvent;
+        end;
+      end);
+
+    RunOnWorkerAndPump(
+      procedure
+      var
+        Client: TBridgeTestClient;
+        Resp, R: TJSONObject;
+        V: TJSONValue;
+      begin
+        if ShownEvent.WaitFor(3000) <> wrSignaled then EXIT;
+        WasShown := TRUE;
+        try
+          Client := TBridgeTestClient.Create;
+          try
+            if Client.ConnectAndHandshake(PipeName, 2000)
+            then
+              begin
+                Resp := Client.Call(1, 'send_keys', KeysArgs(Path, 'Alt+F4', ''), 2000);
+                try
+                  R := GetOkResult(Resp);
+                  if R = NIL
+                  then Error := '(error) ' + ErrorMessageOf(Resp)
+                  else
+                    begin
+                      V := R.GetValue('target');
+                      if V is TJSONString
+                      then Target := TJSONString(V).Value;
+                    end;
+                finally
+                  FreeAndNil(Resp);
+                end;
+              end
+            else Error := 'connect to ' + PipeName + ' failed';
+          finally
+            FreeAndNil(Client);
+          end;
+          ClosedByKeys := ClosedEvent.WaitFor(1500) = wrSignaled;
+        finally
+          if not ClosedByKeys then
+            begin
+              PostMessage(ModalHwnd, WM_CLOSE, 0, 0);
+              ClosedEvent.WaitFor(3000);
+            end;
+        end;
+      end, 12000);
+  finally
+    FreeAndNil(ClosedEvent);
+    FreeAndNil(ShownEvent);
+  end;
+
+  Result.Shown        := WasShown;
+  Result.Error        := Error;
+  Result.Target       := Target;
+  Result.ClosedByKeys := ClosedByKeys;
+  Result.ModalRes     := ModalRes;
+  Result.CloseCmds    := CloseCmds;
+end;
+
+
+// Asserts that the Alt+F4 of AltF4OnModal went to ATarget (or, when ATargetIsPrefix, to a control under it) and closed the modal form.
+procedure AssertAltF4Closed(const AOutcome: TAltF4Outcome; const ATarget: String; ATargetIsPrefix: Boolean);
+var
+  Info: String;
+begin
+  Info := ' (target "' + AOutcome.Target + '", WM_SYSCOMMAND SC_CLOSE reached the modal form ' + IntToStr(AOutcome.CloseCmds) + ' times)';
+  Assert.IsTrue(AOutcome.Shown, 'the modal form must open');
+  Assert.AreEqual('', AOutcome.Error, 'send_keys Alt+F4 must answer ok');
+  if ATargetIsPrefix
+  then Assert.AreEqual(ATarget, Copy(AOutcome.Target, 1, Length(ATarget)), 'the keys must go to the open modal form' + Info)
+  else Assert.AreEqual(ATarget, AOutcome.Target, 'target');
+  Assert.IsTrue(AOutcome.ClosedByKeys, 'Alt+F4 must close the modal form' + Info);
+  Assert.AreEqual(Integer(mrCancel), AOutcome.ModalRes, 'a modal form closed by Alt+F4 returns mrCancel' + Info);
 end;
 
 
@@ -492,6 +664,26 @@ begin
   Assert.AreEqual('KeysActionForm.grdCells', SendKeysOk(FPipeName, 'KeysActionForm.grdCells', 'Enter', 'Ab-1'), 'target');
   Assert.AreEqual('Ab-1', Grid.Cells[0, 0], 'the typed text must land in the current cell, each character once');
   Assert.IsFalse(Grid.EditorMode, 'Enter must reach the grid and close the in-place editor (TCustomGrid.KeyPress, Vcl.Grids.pas)');
+end;
+
+
+{ Alt+F4 must close a modal VCL form, as the real key does. The form is not the active window (an app that is not the foreground app). }
+procedure TSendKeysTests.Test_SendKeys_AltF4_PathOnModalForm_ClosesIt;
+begin
+  AssertAltF4Closed(AltF4OnModal(FPipeName, 'KeysModalForm'), 'KeysModalForm', FALSE);
+end;
+
+
+procedure TSendKeysTests.Test_SendKeys_AltF4_PathOnEditOfModalForm_ClosesIt;
+begin
+  AssertAltF4Closed(AltF4OnModal(FPipeName, 'KeysModalForm.edtModal'), 'KeysModalForm.edtModal', FALSE);
+end;
+
+
+{ With no path the keys go where a real key press would go. While a modal form is open that is the modal form: every other form is disabled. }
+procedure TSendKeysTests.Test_SendKeys_AltF4_NoPath_GoesToTheModalForm;
+begin
+  AssertAltF4Closed(AltF4OnModal(FPipeName, ''), 'KeysModalForm', TRUE);
 end;
 
 
