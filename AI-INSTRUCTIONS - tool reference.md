@@ -466,7 +466,11 @@ Lists and dismisses the native OS dialogs that the component tools cannot see.
 Two recipes:
 
 - **Preferred (any control, VCL and FMX):** `click(path, mode='message')` returns before the dialog opens; then `dismiss_dialog(button=..., waitMs=2000)`: no error, no timeout spent.
-- **Fallback (FMX targets, or controls that are not buttons):** pass a short `timeoutMs` (e.g. 500) to the `click`, expect `-32004 main_thread_blocked`, then call `dismiss_dialog(button=..., waitMs=2000)`.
+- **Fallback (only for an older bridge, which refuses `mode='message'` on every FMX control and, with `-32005` "cannot take mode=message", on a VCL control that is not a button):** pass a short `timeoutMs` (e.g. 500) to the `click`, expect `-32004 main_thread_blocked`, then call `dismiss_dialog(button=..., waitMs=2000)`.
+
+**A modal form of the app itself (a VCL form shown with `ShowModal`) is not a native dialog:** `dismiss_dialog` does not list it.
+Open it with `click(path, mode='message')`, then drive it with the normal tools (`list_tree(form='<FormName>')`, `click`, `set_text`).
+Close it with a `click` on one of its own buttons, or, on a VCL target, with `send_keys(path='<FormName>', keys='Alt+F4')`: the form closes as for the real key (a modal form returns `mrCancel`).
 
 **The `-32004` here is not a failure.** Its message says which case it is, and `error.data.started` carries the same as a Boolean:
 - `started: true` - "the command started and is still running on the main thread": the click ran and its handler waits in the dialog it opened. Call `dismiss_dialog`; do NOT send the click again.
