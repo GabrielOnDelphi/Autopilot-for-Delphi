@@ -42,6 +42,16 @@ Sample: `DemoVCL\Push buttons\UnitTesting\Autopilot.DemoTests.dproj`.
 See [Automated GUI testing in Delphi](https://gabrielmoraru.com/my-delphi-code/automated-gui-testing-delphi/).
 
 
+## Security
+
+- **Off in your release build:** the bridge exists only when you define `AUTOPILOT`.
+- **No network port and no firewall prompt:** on Windows, the AI reaches your app through a named pipe.
+- **Only your Windows user gets in:** Windows guards the pipe. No password or token is stored on your disk.
+- **Never reachable from another computer:** the pipe refuses every client that comes through the network.
+
+Details: [Security](https://gabrielmoraru.com/my-delphi-code/autopilot-for-delphi/#security).
+
+
 ## Supported platforms
 
 - Delphi: 10.3 Rio, 11 Alexandria, 12 Athens and 13 Florence. Users report that it works on Delphi 10.2 too.
