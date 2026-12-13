@@ -8,6 +8,7 @@
    - Pins the transport contract: hello/helloAck handshake, request dispatch, and clean WakeAndStop from a blocked AcceptConnection.
    - Pins that a client which left before its answer is recycled without any EWriteError raise (TRaiseCounter, Win32 only).
    - Pins the shutdown of the real named-pipe transport (TPipeTransport): a stop that lands between two pipe instances, and a stop while a connected client is silent.
+   - Pins that the real pipe refuses a client that comes through the network (\\localhost\pipe\...) and still accepts a local one.
 =============================================================================================================}
 
 interface
@@ -25,6 +26,9 @@ type
     { The real named-pipe transport (TPipeTransport) at shutdown }
     [Test] procedure Test_PipeTransport_StopBeforeTheNextInstance_WorkerDoesNotWait;
     [Test] procedure Test_PipeWorker_StopWhileAClientIsSilent_EndsTheWorker;
+    { The real named-pipe transport (TPipeTransport) and clients from the network }
+    [Test] procedure Test_PipeTransport_RemoteClient_IsRejected;
+    [Test] procedure Test_PipeTransport_LocalClient_StillConnects;
   end;
 
 
@@ -618,6 +622,77 @@ begin
   Assert.IsTrue(Connected, 'the test client must reach the bridge');
   Assert.IsFalse(GuardClosed, 'the bridge did not cancel the read: the guard had to disconnect the client');
   Assert.IsTrue(Elapsed < 3000, 'StopBridge took ' + UIntToStr(Elapsed) + ' ms with a silent client');
+end;
+
+
+{ A path of the form \\localhost\pipe\<name> opens the pipe through the SMB redirector, the same route a client on another computer takes.
+  Returns TRUE when such a client reaches a plain pipe that accepts remote clients, so the test PC can tell a refusal apart from a PC without that route (no Server service). }
+function RemoteRouteWorks(const ALeaf: String): Boolean;
+var
+  Control, Client: THandle;
+begin
+  Control := CreateNamedPipeW(PWideChar('\\.\pipe\' + ALeaf), PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE or PIPE_WAIT, 1, 4096, 4096, 0, NIL);
+  Assert.IsTrue(Control <> INVALID_HANDLE_VALUE, 'the control pipe could not be created: ' + SysErrorMessage(GetLastError));
+  try
+    Client := CreateFileW(PWideChar('\\localhost\pipe\' + ALeaf), GENERIC_READ or GENERIC_WRITE, 0, NIL, OPEN_EXISTING, 0, 0);
+    Result := Client <> INVALID_HANDLE_VALUE;
+    if Result
+    then CloseHandle(Client);
+  finally
+    CloseHandle(Control);
+  end;
+end;
+
+
+{ The bridge pipe must refuse a client that comes through the network: Windows would otherwise let anyone with the same user's credentials drive the app from another computer.
+  \\localhost\pipe\<name> takes the network route on this PC, so no second computer is needed. }
+procedure TBridgeWorkerTests.Test_PipeTransport_RemoteClient_IsRejected;
+var
+  Leaf     : String;
+  Transport: IBridgeTransport;
+  Client   : THandle;
+  Reached  : Boolean;
+  LastErr  : DWORD;
+begin
+  Leaf := 'AutopilotTestRemote.' + IntToStr(GetCurrentProcessId);
+  if not RemoteRouteWorks(Leaf + '.control') then
+    begin
+      Assert.Pass('this PC has no network route to its own pipes (is the Server service running?): the refusal cannot be tested here');
+      exit;
+    end;
+
+  Transport := TPipeTransport.Create('\\.\pipe\' + Leaf);
+  Transport.StartListening;
+  Client  := CreateFileW(PWideChar('\\localhost\pipe\' + Leaf), GENERIC_READ or GENERIC_WRITE, 0, NIL, OPEN_EXISTING, 0, 0);
+  LastErr := GetLastError;
+  Reached := Client <> INVALID_HANDLE_VALUE;
+  if Reached
+  then CloseHandle(Client);
+  Transport := NIL;
+
+  Assert.IsFalse(Reached, 'a client through the network route reached the bridge pipe');
+  Assert.AreNotEqual(DWORD(ERROR_FILE_NOT_FOUND), LastErr, 'the pipe was not found at all, so the test proves nothing');
+end;
+
+
+{ The flag that refuses network clients must not refuse the local client (the MCP server, Autopilot.Client). }
+procedure TBridgeWorkerTests.Test_PipeTransport_LocalClient_StillConnects;
+var
+  PipeName : String;
+  Transport: IBridgeTransport;
+  Client   : THandle;
+  LastErr  : DWORD;
+begin
+  PipeName  := '\\.\pipe\AutopilotTestRemote.' + IntToStr(GetCurrentProcessId) + '.local';
+  Transport := TPipeTransport.Create(PipeName);
+  Transport.StartListening;
+  Client  := CreateFileW(PWideChar(PipeName), GENERIC_READ or GENERIC_WRITE, 0, NIL, OPEN_EXISTING, 0, 0);
+  LastErr := GetLastError;
+  if Client <> INVALID_HANDLE_VALUE
+  then CloseHandle(Client);
+  Transport := NIL;
+
+  Assert.IsTrue(Client <> INVALID_HANDLE_VALUE, 'a local client could not open the bridge pipe: ' + SysErrorMessage(LastErr));
 end;
 
 
