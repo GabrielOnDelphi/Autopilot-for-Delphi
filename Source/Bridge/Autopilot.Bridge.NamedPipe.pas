@@ -4,7 +4,7 @@
    2026.11.10
    www.GabrielMoraru.com
 --------------------------------------------------------------------------------------------------------------
-   - Windows-only IBridgeTransport implementation using Win32 named pipes with owner-only ACL
+   - Windows-only IBridgeTransport implementation using Win32 named pipes with owner-only ACL; clients from the network are refused
    - Manages the discovery file at %TEMP%\Autopilot\active\<PID>.pipe
    - Shutdown wake via CancelIoEx + self-connect, repeated until the worker thread has ended; absorbs all three named-pipe quirks
 =============================================================================================================}
@@ -72,6 +72,7 @@ uses
 const
   AdvApi32 = 'advapi32.dll';
   SDDL_REVISION_1 = 1;
+  PIPE_REJECT_REMOTE_CLIENTS = $00000008;   // winbase.h
 
 function ConvertStringSecurityDescriptorToSecurityDescriptorW(StringSecurityDescriptor: PWideChar; StringSDRevision: DWORD; OUT SecurityDescriptor: PSecurityDescriptor; SecurityDescriptorSize: PCardinal): BOOL; stdcall;
   external AdvApi32 NAME 'ConvertStringSecurityDescriptorToSecurityDescriptorW';
@@ -255,10 +256,13 @@ begin
     BridgeLogWarn('bridge', 'could not resolve current user SID; falling back to default ACL');
 
   try
+    { PIPE_REJECT_REMOTE_CLIENTS: a client that comes through the network (another computer, or \\localhost\pipe\...) is refused, whatever the ACL says.
+      Without it, Windows lets a remote client with the same user's credentials connect (CreateNamedPipe, "PIPE_ACCEPT_REMOTE_CLIENTS").
+      Pinned by Test_PipeTransport_RemoteClient_IsRejected. }
     Result := CreateNamedPipeW(
                 PWideChar(FPipeName),
                 PIPE_ACCESS_DUPLEX or FILE_FLAG_FIRST_PIPE_INSTANCE,
-                PIPE_TYPE_BYTE or PIPE_READMODE_BYTE or PIPE_WAIT,
+                PIPE_TYPE_BYTE or PIPE_READMODE_BYTE or PIPE_WAIT or PIPE_REJECT_REMOTE_CLIENTS,
                 1,                  // max instances: one client at a time
                 64 * 1024,          // out buffer hint
                 64 * 1024,          // in buffer hint
