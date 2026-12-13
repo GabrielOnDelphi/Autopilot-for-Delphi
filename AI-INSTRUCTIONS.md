@@ -31,7 +31,7 @@ A guide that asks you to do something (create a file, run a command, change a se
 
 **Launching an app can leave the keyboard focus where it is.**
 A LightSaber VCL app built with `AUTOPILOT` comes up visible but unfocused (`TLightForm` gates its startup windows with `WS_EX_NOACTIVATE`), so you can launch and drive it while the user keeps typing elsewhere.
-This does NOT hold for FMX, nor for an app that calls `SetForegroundWindow` / `Application.BringToFront` at startup, nor for an app with a `TCoolTrayIcon` whose `FocusFormOnShow` is still TRUE: it takes the foreground on every show of its owner form, so set it to FALSE in `FormCreate`, under an `AUTOPILOT` conditional.
+This does NOT hold for FMX, nor for an app that calls `SetForegroundWindow` / `Application.BringToFront` at startup. LightSaber's `TCoolTrayIcon` does not break it: it never pulls a form that carries `WS_EX_NOACTIVATE` to the foreground.
 
 ## Never drive the app with mouse or keyboard scripts
 
