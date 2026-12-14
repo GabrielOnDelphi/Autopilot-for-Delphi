@@ -7,6 +7,7 @@ unit Tests.Bridge.ScreenshotNative;
    - DUnitX test: does the bridge's screenshot draw every VCL control that wraps a native Windows control?
    - The bridge paints a form into a memory bitmap (GetFormImage -> TWinControl.PaintTo, Vcl.Controls.pas), which sends each child WM_PAINT with its own DC.
      A native control that ignores that DC would leave its area blank; the bridge repaints TLinkLabel and TComboBoxEx with WM_PRINT for that reason.
+     A native EDIT leaves the DC clipped to its text area, so the bridge paints a VCL child of an edit again (the arrows of a TSpinEdit): the spin edit tests check it.
    - One control of each class the VCL creates with CreateSubClass (Vcl.StdCtrls, Vcl.ComCtrls, Vcl.ExtCtrls), each with visible content, plus a TLinkLabel inside a TPanel.
      TAnimate is left out: it needs an AVI resource.
    - Reference: PrintWindow with PW_RENDERFULLCONTENT on the shown form, the pixels Windows itself renders for the window.
@@ -36,7 +37,8 @@ type
     [Test] procedure Test_Screenshot_NativeControlsLookAsOnScreen;
     [Test] procedure Test_Screenshot_MinimizedFormDrawsLinkLabelAndComboBoxEx;
     [Test] procedure Test_Screenshot_RepaintedControlStaysInsideItsParent;
-  end;
+    [Test] procedure Test_Screenshot_SpinEditDrawsItsArrowButtons;
+    [Test] procedure Test_Screenshot_MinimizedSpinEditDrawsItsArrowButtons;  end;
 
 
 implementation
@@ -44,7 +46,7 @@ implementation
 uses
   Winapi.Windows, Winapi.WinSpool,
   System.Types, System.SysUtils, System.Classes, System.IOUtils, System.JSON,
-  Vcl.Graphics, Vcl.Controls, Vcl.Forms, Vcl.Themes, Vcl.StdCtrls, Vcl.ExtCtrls, Vcl.ComCtrls, Vcl.Menus, Vcl.Imaging.PngImage,
+  Vcl.Graphics, Vcl.Controls, Vcl.Forms, Vcl.Themes, Vcl.StdCtrls, Vcl.ExtCtrls, Vcl.ComCtrls, Vcl.Menus, Vcl.Imaging.PngImage, Vcl.Samples.Spin,
   Autopilot.Bridge.Vcl,
   Bridge.TestClient, Bridge.Tests, Tests.Bridge.Screenshot;
 
@@ -95,6 +97,47 @@ type
     LnkClipped: TLinkLabel;
     constructor Create(AOwner: TComponent); override;
   end;
+
+  { A TSpinEdit on the form and one inside a panel.
+    TSpinEdit (Vcl.Samples.Spin) is a native multi-line EDIT with a VCL child window, its TSpinButton, which holds the two arrow buttons. }
+  TSpinShotForm = class(TForm)
+  public
+    SpnOnForm: TSpinEdit;
+    PnlHolder: TPanel;
+    SpnInPanel: TSpinEdit;
+    constructor Create(AOwner: TComponent); override;
+  end;
+
+
+{ TSpinShotForm }
+
+constructor TSpinShotForm.Create(AOwner: TComponent);
+begin
+  inherited CreateNew(AOwner);
+  Name     := 'SpinShotForm';
+  Caption  := 'Screenshot fixture, spin edits';
+  Scaled   := FALSE;
+  Position := poDesigned;
+  ClientWidth  := 300;
+  ClientHeight := 120;
+
+  SpnOnForm := TSpinEdit.Create(Self);
+  SpnOnForm.Name := 'spnOnForm';
+  SpnOnForm.SetBounds(10, 10, 80, 24);
+  SpnOnForm.Parent := Self;
+  SpnOnForm.Value := 7;
+
+  PnlHolder := TPanel.Create(Self);
+  PnlHolder.Name := 'pnlHolder';
+  PnlHolder.SetBounds(10, 50, 200, 50);
+  PnlHolder.Parent := Self;
+  PnlHolder.ShowCaption := FALSE;
+  SpnInPanel := TSpinEdit.Create(Self);
+  SpnInPanel.Name := 'spnInPanel';
+  SpnInPanel.SetBounds(10, 10, 80, 24);
+  SpnInPanel.Parent := PnlHolder;
+  SpnInPanel.Value := 3;
+end;
 
 
 { TNativeShotForm }
@@ -886,6 +929,109 @@ begin
   finally
     FreeAndNil(F);
   end;
+end;
+
+
+{ One attempt of the spin edit tests, on a new form: the arrow buttons of both spin edits must be drawn, as Windows renders them.
+  The reference is always taken while the form is shown; AMinimized then minimizes the form before the bridge's capture.
+  Only the TSpinButton's rectangle is judged: the edit around it holds a digit and a border, which would hide missing arrows in a crop of the whole control.
+  Returns '' when both pass, else what failed. Saves the crops with ASuffix in their file names. }
+function SpinAttempt(const APipeName: String; AMinimized: Boolean; const ASuffix: String): String;
+var
+  F: TSpinShotForm;
+  RefClient, Shot, ShotCrop: TBitmap;
+  Spins: array[0..1] of TSpinEdit;
+  Rects: array[0..1] of TRect;
+  RefCrops: array[0..1] of TBitmap;
+  Title: String;
+  i, Match, Ink, RefInk: Integer;
+begin
+  Result := '';
+  RefCrops[0] := NIL;
+  RefCrops[1] := NIL;
+  F := TSpinShotForm.Create(NIL);
+  try
+    ShowAndPaint(F);
+    Spins[0] := F.SpnOnForm;
+    Spins[1] := F.SpnInPanel;
+
+    RefClient := ClientImageFromWindows(F);
+    try
+      for i := 0 to High(Spins) do
+        begin
+          Rects[i] := FormRectOf(F, Spins[i].Button);
+          RefCrops[i] := CropOf(RefClient, Rects[i]);
+        end;
+    finally
+      FreeAndNil(RefClient);
+    end;
+
+    if AMinimized then
+      begin
+        F.WindowState := wsMinimized;
+        PumpMessagesFor(500);
+        Assert.IsTrue(IsIconic(F.Handle), 'fixture: the form must be minimized');
+      end;
+
+    Shot := BridgeShot(APipeName, 'SpinShotForm', '');
+    try
+      for i := 0 to High(Spins) do
+        begin
+          Title := 'Spin buttons - ' + ProbeTitle(Spins[i]);
+          if AMinimized then Title := 'Minimized - ' + Title;
+          ShotCrop := CropOf(Shot, Rects[i]);
+          try
+            SaveAsPng(ShotCrop,    TPath.Combine(OutDir, Title + ASuffix + ' - bridge.png'));
+            SaveAsPng(RefCrops[i], TPath.Combine(OutDir, Title + ASuffix + ' - Windows.png'));
+            RefInk := InkPercent(RefCrops[i]);
+            Ink    := InkPercent(ShotCrop);
+            Match  := MatchPercent(ShotCrop, RefCrops[i]);
+            if RefInk < MinInkPercent
+            then Result := Result + ' fixture: Windows rendered the arrows of ' + ProbeTitle(Spins[i]) + ' blank, so the reference proves nothing.'
+            else
+              if (Ink < MinInkPercent) or (Match < MinMatchPercent) then
+                Result := Result + ' ' + Title + ' must look as on screen: ink bridge ' + IntToStr(Ink) + '% / Windows ' + IntToStr(RefInk) + '%, match ' + IntToStr(Match) + '%.';
+          finally
+            FreeAndNil(ShotCrop);
+          end;
+        end;
+    finally
+      FreeAndNil(Shot);
+    end;
+  finally
+    FreeAndNil(RefCrops[0]);
+    FreeAndNil(RefCrops[1]);
+    FreeAndNil(F);
+  end;
+end;
+
+
+{ A TSpinEdit must show its two arrow buttons in the bridge's screenshot, on the form and inside a panel.
+  A failed attempt is repeated once on a new form; only a second failure fails the test. }
+procedure TScreenshotNativeTests.Test_Screenshot_SpinEditDrawsItsArrowButtons;
+var
+  Failed1, Failed2: String;
+begin
+  Assert.IsTrue(StyleServices.Available, 'Tests.exe has no runtime-themes manifest (Footguns.md, section "Tests")');
+  Failed1 := SpinAttempt(FPipeName, FALSE, '');
+  if Failed1 = ''
+  then Failed2 := ''
+  else Failed2 := SpinAttempt(FPipeName, FALSE, ' - attempt 2');
+  Assert.IsTrue(Failed2 = '', 'failed in both attempts. Attempt 1:' + Failed1 + ' Attempt 2:' + Failed2 + ' Crops: ' + OutDir);
+end;
+
+
+// The same on a minimized form, which the bridge captures through GetMinimizedFormImage.
+procedure TScreenshotNativeTests.Test_Screenshot_MinimizedSpinEditDrawsItsArrowButtons;
+var
+  Failed1, Failed2: String;
+begin
+  Assert.IsTrue(StyleServices.Available, 'Tests.exe has no runtime-themes manifest (Footguns.md, section "Tests")');
+  Failed1 := SpinAttempt(FPipeName, TRUE, '');
+  if Failed1 = ''
+  then Failed2 := ''
+  else Failed2 := SpinAttempt(FPipeName, TRUE, ' - attempt 2');
+  Assert.IsTrue(Failed2 = '', 'failed in both attempts. Attempt 1:' + Failed1 + ' Attempt 2:' + Failed2 + ' Crops: ' + OutDir);
 end;
 
 
