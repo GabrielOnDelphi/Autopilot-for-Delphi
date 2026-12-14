@@ -3514,13 +3514,13 @@ begin
         Ctrl := TWinControl(AParent.Controls[i]);
         if not Ctrl.HandleAllocated then Continue;   // no window: nothing native to print, and no window below it either
 
-        if NeedsNativeRepaint(Ctrl)
-        then
+        R := Ctrl.BoundsRect;                          // where PaintTo paints it: Left/Top in the parent's client area
+        MapWindowPoints(AParent.Handle, AForm.Handle, R, 2);
+        ClipR := R;
+        ClipR.Intersect(AClip);
+
+        if NeedsNativeRepaint(Ctrl) then
           begin
-            R := Ctrl.BoundsRect;                          // where PaintTo paints it: Left/Top in the parent's client area
-            MapWindowPoints(AParent.Handle, AForm.Handle, R, 2);
-            ClipR := R;
-            ClipR.Intersect(AClip);
             if ClipR.IsEmpty then Continue;
             SaveIndex := SaveDC(DC);
             try
@@ -3530,23 +3530,38 @@ begin
             finally
               RestoreDC(DC, SaveIndex);
             end;
-          end
-        else
-          if Ctrl.ControlCount > 0 then
-            begin
-              Winapi.Windows.GetClientRect(Ctrl.Handle, ClipR);
-              MapWindowPoints(Ctrl.Handle, AForm.Handle, ClipR, 2);
-              ClipR.Intersect(AClip);
-              if not ClipR.IsEmpty
-              then RepaintNativeControlsIn(AForm, Ctrl, DC, ClipR);
+            Continue;   // PRF_CHILDREN printed the windows below it too
+          end;
+
+        { A VCL control inside a native edit (the TSpinButton of a TSpinEdit, Vcl.Samples.Spin.pas): painted again with PaintTo, now with the clip of its parents only.
+          The EDIT's WM_PAINT leaves the DC clipped to about its text area, and TWinControl.PaintTo paints the edit's children right after it, with no SaveDC between.
+          TSpinEdit.SetEditRect makes that area end left of the button, so the arrows came out clipped away (measured on an 80 x 24 TSpinEdit: clip box 0,0-80,24 before the EDIT's WM_PAINT, 0,1-61,20 after; the button lies at x 60-75). }
+        if (AParent is TCustomEdit) and not ClipR.IsEmpty then
+          begin
+            SaveIndex := SaveDC(DC);
+            try
+              IntersectClipRect(DC, ClipR.Left, ClipR.Top, ClipR.Right, ClipR.Bottom);
+              Ctrl.PaintTo(DC, R.Left, R.Top);
+            finally
+              RestoreDC(DC, SaveIndex);
             end;
+          end;
+
+        if Ctrl.ControlCount > 0 then
+          begin
+            Winapi.Windows.GetClientRect(Ctrl.Handle, ClipR);
+            MapWindowPoints(Ctrl.Handle, AForm.Handle, ClipR, 2);
+            ClipR.Intersect(AClip);
+            if not ClipR.IsEmpty
+            then RepaintNativeControlsIn(AForm, Ctrl, DC, ClipR);
+          end;
       end;
 end;
 
 
-{ Paints every TLinkLabel and TComboBoxEx of AForm again, over ABmp, with WM_PRINT.
+{ Paints every TLinkLabel and TComboBoxEx of AForm again, over ABmp, with WM_PRINT, and every VCL control inside a native edit (the arrows of a TSpinEdit) with PaintTo.
   ABmp is AForm's client area at (0,0), as GetFormImage and GetMinimizedFormImage return it.
-  Why: both come out blank in those captures.
+  Why: all three come out blank in those captures; why for the edit's child: the comment in RepaintNativeControlsIn.
   TWinControl.PaintTo (Vcl.Controls.pas) sends each control WM_ERASEBKGND and WM_PAINT with the bitmap's DC, then recurses only into the VCL's own FWinControls list.
   SysLink (TLinkLabel) ignores the DC of that WM_PAINT.
   ComboBoxEx32 (TComboBoxEx) keeps its picture in a native ComboBox child window that the VCL does not know (ControlCount = 0), so PaintTo never reaches it.
@@ -3570,7 +3585,7 @@ end;
 
 { Optional args: form (ignored when path is given), path (crop to that control), maxWidth (scale down to that width).
   Every image comes from Form.GetFormImage, or from GetMinimizedFormImage when the form is minimized: the controls paint themselves into a memory bitmap (TWinControl.PaintTo), so the crop shows the control even where another window covers it on screen.
-  RepaintNativeControls then draws the native controls that this paint leaves blank. }
+  RepaintNativeControls then draws the controls that this paint leaves blank. }
 function HandleScreenshot(const AReq: TBridgeRequest): TBridgeResponse;
 var
   FormVal: TJSONValue;
