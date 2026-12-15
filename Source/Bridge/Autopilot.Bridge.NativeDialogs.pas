@@ -1,7 +1,7 @@
 ﻿unit Autopilot.Bridge.NativeDialogs;
 
 {=============================================================================================================
-   2026.11.19
+   2026.12.15
    www.GabrielMoraru.com
 --------------------------------------------------------------------------------------------------------------
    - Native Win32 dialog escape hatch: reaches MessageBox / Task Dialog / common dialogs with no TComponent
@@ -27,7 +27,7 @@ function NativeDialogsSupported: Boolean;
 function EnumerateNativeDialogs(const AExclude: array of NativeUInt): TJSONArray;
 
 { Find a native dialog (ATargetDlg=0 -> the topmost one) and click the button picked by ASelector.
-  ASelector accepts a caption (exact, case-insensitive, '&' accelerator stripped), a role keyword ('ok'/'cancel'/'yes'/'no'/'retry'/'abort'/'ignore'/'close'/'tryagain'/'continue'/'help', matched by the button's control id), a caption substring, or a numeric control id.
+  ASelector accepts a caption (exact, case-insensitive, '&' accelerator stripped), a role keyword ('ok'/'cancel'/'yes'/'no'/'retry'/'abort'/'ignore'/'close'/'tryagain'/'continue'/'help', matched by the button's control id, on a Task Dialog by its Task Dialog button id: FindTaskDialogButton), a caption substring, or a numeric control id.
   The selector must name exactly ONE child Button window: nothing is ever sent by id alone.
   Returns TRUE and sets AClickedId / AClickedCaption / AResolvedDlg on a dispatched click. AClickedId is 0 for a Task Dialog button (it has no control id).
   On FALSE, AReason is 'no_dialog' (nothing matched), 'button_not_found', 'button_ambiguous' (two or more buttons match: id 0 on a Task Dialog, a shared caption substring), 'button_disabled', or 'send_failed' (the button was found but SendMessageTimeout did not complete).
@@ -44,6 +44,11 @@ function ClickNativeDialogButton(const AExclude: array of NativeUInt; ATargetDlg
 function SetNativeDialogFileName(const AExclude: array of NativeUInt; ATargetDlg: NativeUInt;
   const AFileName, ASelector: String; OUT AFileNameSet: Boolean; OUT AClickedId: Integer; OUT AClickedCaption: String;
   OUT AResolvedDlg: NativeUInt; OUT AReason: String; OUT AVia: String): Boolean;
+
+{ The button window of the Task Dialog ADlg whose Task Dialog button id is AId (IDOK, IDNO, a MessageDlg ModalResult).
+  A role word of ClickNativeDialogButton reaches a Task Dialog button through it. Public for the tests.
+  FALSE when ADlg is no Task Dialog, has no enabled button AId, or the probe is not sure. }
+function FindTaskDialogButton(ADlg: NativeUInt; AId: Integer; OUT ABtn: NativeUInt): Boolean;
 
 { The dismiss_dialog answer fields that follow the list, shared by the VCL and the FMX bridge.
   ASelector = '' and AFileName = '': nothing is added (the call only lists).
@@ -371,6 +376,115 @@ begin
 end;
 
 
+{ Task Dialog probe ---------------------------------------------------------- }
+
+const
+  TDM_ENABLE_BUTTON = WM_USER + 111;   // Winapi.CommCtrl: wParam = button id, lParam = 0 disables, non-zero enables
+  ProbeTimeoutMs    = 1000;
+
+
+{ TRUE when AButtons are the buttons of a Task Dialog: each one sits in a CtrlNotifySink window (the comment above SendButtonClick).
+  Only a Task Dialog may get TDM_ENABLE_BUTTON: to a file dialog the same number lies in the CDM_ message range. }
+function IsTaskDialogButtons(const AButtons: TList<HWND>): Boolean;
+var
+  i: Integer;
+begin
+  Result := AButtons.Count > 0;
+  for i := 0 to AButtons.Count - 1 do
+    if not SameText(ClassNameOf(GetParent(AButtons[i])), 'CtrlNotifySink')
+    then EXIT(FALSE);
+end;
+
+
+{ The window that holds the keyboard focus in the thread that owns AWnd; 0 when none. GetFocus would see only the calling thread. }
+function FocusOfThreadOf(AWnd: HWND): HWND;
+var
+  Info: TGUIThreadInfo;
+begin
+  FillChar(Info, SizeOf(Info), 0);
+  Info.cbSize := SizeOf(Info);
+  if GetGUIThreadInfo(GetWindowThreadProcessId(AWnd, NIL), Info)
+  then Result := Info.hwndFocus
+  else Result := 0;
+end;
+
+
+{ Ties the Task Dialog button id AId (IDOK, IDNO, or a MessageDlg ModalResult) to its button window.
+  A Task Dialog gives every button window control id 0 and has no message that reads a button's id, so the id is tied by a probe:
+  TDM_ENABLE_BUTTON disables button AId, the one window that turned from enabled to disabled is that button, then the button is enabled again.
+  Only what the probe changed is changed back: a button the app disabled stays disabled (and is then not found, because nothing turned disabled).
+  Disabling the focused button moves the keyboard focus to another button, and it stays there after the button is enabled again (measured: Enter then pressed OK instead of Cancel), so the focus is given back with WM_NEXTDLGCTL.
+  Measured on a Task Dialog with two buttons: about 0.4 ms per probe. Nothing is painted in between: the dialog repaints only when its thread pumps messages again.
+  TRUE with ABtn when exactly one window changed; else FALSE with AReason 'button_not_found' (none changed, or the send failed) or 'button_ambiguous'. }
+function ProbeTaskDialogButton(ADlg: HWND; const AButtons: TList<HWND>; AId: Integer; OUT ABtn: HWND; OUT AReason: String): Boolean;
+var
+  WasEnabled: TArray<Boolean>;
+  i, Changed: Integer;
+  Focus: HWND;
+  Res: DWORD_PTR;
+begin
+  ABtn := 0;
+  AReason := 'button_not_found';
+  Result := FALSE;
+
+  SetLength(WasEnabled, AButtons.Count);
+  for i := 0 to AButtons.Count - 1 do
+    WasEnabled[i] := IsWindowEnabled(AButtons[i]);
+  Focus := FocusOfThreadOf(ADlg);
+
+  if SendMessageTimeout(ADlg, TDM_ENABLE_BUTTON, WPARAM(AId), 0, SMTO_ABORTIFHUNG, ProbeTimeoutMs, @Res) = 0 then EXIT;
+
+  Changed := 0;
+  for i := 0 to AButtons.Count - 1 do
+    if WasEnabled[i] and not IsWindowEnabled(AButtons[i]) then
+      begin
+        Inc(Changed);
+        ABtn := AButtons[i];
+      end;
+
+  { # Change back what the probe changed }
+  if Changed > 0 then
+    begin
+      SendMessageTimeout(ADlg, TDM_ENABLE_BUTTON, WPARAM(AId), 1, SMTO_ABORTIFHUNG, ProbeTimeoutMs, @Res);
+      { WM_NEXTDLGCTL with lParam 1: wParam is the window to focus. Sent to the dialog, so its own thread sets the focus (SetFocus works only for a window of the calling thread). }
+      if (Focus <> 0) and IsWindow(Focus) and (FocusOfThreadOf(ADlg) <> Focus)
+      then SendMessageTimeout(ADlg, WM_NEXTDLGCTL, WPARAM(Focus), 1, SMTO_ABORTIFHUNG, ProbeTimeoutMs, @Res);
+    end;
+
+  case Changed of
+    0: ;
+    1: begin
+         AReason := '';
+         Result := TRUE;
+       end;
+  else
+    AReason := 'button_ambiguous';
+    ABtn := 0;
+  end;
+end;
+
+
+function FindTaskDialogButton(ADlg: NativeUInt; AId: Integer; OUT ABtn: NativeUInt): Boolean;
+var
+  Buttons, Statics: TList<HWND>;
+  Btn: HWND;
+  Reason: String;
+begin
+  ABtn := 0;
+  Buttons := TList<HWND>.Create;
+  Statics := TList<HWND>.Create;
+  try
+    CollectChildren(HWND(ADlg), Buttons, Statics);
+    Result := IsTaskDialogButtons(Buttons) and ProbeTaskDialogButton(HWND(ADlg), Buttons, AId, Btn, Reason);
+    if Result
+    then ABtn := NativeUInt(Btn);
+  finally
+    FreeAndNil(Buttons);
+    FreeAndNil(Statics);
+  end;
+end;
+
+
 { Button selection ---------------------------------------------------------- }
 
 // Standard dialog control ids (Winapi.Windows): IDOK=1 .. IDCONTINUE=11.
@@ -443,7 +557,7 @@ end;
   On success ABtn is that button's HWND (never 0), AId its control id (0 on a Task Dialog button) and ACap its caption.
   A selector that names no button window, or more than one, is refused with AReason 'button_not_found' / 'button_ambiguous': a refused click is safe, a click on a guessed button can destroy data.
   So nothing is ever dispatched by id alone. Measured on a Task Dialog: WM_COMMAND with an id no button has is ignored, but TDM_CLICK_BUTTON with such an id closes the box and returns that id. }
-function ResolveButton(const AButtons: TList<HWND>; const ASelector: String;
+function ResolveButton(ADlg: HWND; const AButtons: TList<HWND>; const ASelector: String;
   OUT ABtn: HWND; OUT AId: Integer; OUT ACap: String; OUT AReason: String): Boolean;
 var
   NumId, RoleId: Integer;
@@ -469,7 +583,13 @@ begin
             A role with no button of that id is refused, never passed on to the substring pass. }
           RoleId := RoleToId(Sel);
           if RoleId <> 0
-          then Result := PickOneButton(AButtons, bmById, Sel, RoleId, ABtn, AReason)
+          then
+            begin
+              Result := PickOneButton(AButtons, bmById, Sel, RoleId, ABtn, AReason);
+              { A Task Dialog button has control id 0: the role is tied to its window through the dialog's own button id. }
+              if not Result and (AReason = 'button_not_found') and IsTaskDialogButtons(AButtons)
+              then Result := ProbeTaskDialogButton(ADlg, AButtons, RoleId, ABtn, AReason);
+            end
           else
             { # By caption - substring (loosest, last) }
             Result := PickOneButton(AButtons, bmBySubstring, Sel, 0, ABtn, AReason);
@@ -581,7 +701,7 @@ begin
   Statics := TList<HWND>.Create;
   try
     CollectChildren(Dlg, Buttons, Statics);
-    if not ResolveButton(Buttons, ASelector, MatchBtn, MatchId, MatchCap, AReason) then EXIT;
+    if not ResolveButton(Dlg, Buttons, ASelector, MatchBtn, MatchId, MatchCap, AReason) then EXIT;
 
     { A real mouse click does nothing on a disabled button, so neither do we. }
     if not IsWindowEnabled(MatchBtn) then
@@ -652,7 +772,7 @@ begin
       end;
     if Clicking then
       begin
-        if not ResolveButton(Buttons, ASelector, MatchBtn, MatchId, MatchCap, AReason) then EXIT;
+        if not ResolveButton(Dlg, Buttons, ASelector, MatchBtn, MatchId, MatchCap, AReason) then EXIT;
         if not IsWindowEnabled(MatchBtn) then
           begin
             AReason := 'button_disabled';
@@ -716,6 +836,12 @@ function SetNativeDialogFileName(const AExclude: array of NativeUInt; ATargetDlg
 begin
   AFileNameSet := FALSE; AClickedId := 0; AClickedCaption := ''; AResolvedDlg := 0; AVia := '';
   AReason := 'unsupported_platform';
+  Result := FALSE;
+end;
+
+function FindTaskDialogButton(ADlg: NativeUInt; AId: Integer; OUT ABtn: NativeUInt): Boolean;
+begin
+  ABtn := 0;
   Result := FALSE;
 end;
 
