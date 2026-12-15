@@ -38,16 +38,25 @@ type
     [TestCase('Role abort', 'abort,3')]
     procedure Test_TaskDialog_DefaultIsNo_ReturnsThatButton(const ASelector: String; AExpectedId: Integer);
 
-    { Localized captions (as on a German Windows): a caption names the button; a role or a number cannot be tied to a button, so the click is refused and the box stays up. }
+    { Localized captions (as on a German Windows): a caption names the button, and so does a role word, through the Task Dialog's own button id (the probe).
+      A number or a role the dialog has no button for cannot be tied to a button, so the click is refused and the box stays up. }
     [Test]
     [TestCase('Caption Nein', 'Nein,7')]
     [TestCase('Caption Ja',   'Ja,6')]
+    [TestCase('Role no',      'no,7')]
+    [TestCase('Role yes',     'yes,6')]
+    [TestCase('Role abort',   'abort,3')]
     procedure Test_TaskDialog_LocalizedCaption_ReturnsThatButton(const ASelector: String; AExpectedId: Integer);
     [Test]
-    [TestCase('Role no',            'no,button_not_found')]
-    [TestCase('Number of a button', '7,button_not_found')]
-    [TestCase('Id zero',            '0,button_ambiguous')]
+    [TestCase('Role with no button', 'cancel,button_not_found')]
+    [TestCase('Number of a button',  '7,button_not_found')]
+    [TestCase('Id zero',             '0,button_ambiguous')]
     procedure Test_TaskDialog_LocalizedCaption_UnresolvableSelector_IsRefused(const ASelector, AExpectedReason: String);
+
+    { The probe disables a button for a moment. It must leave the keyboard focus where it was (measured without the fix: Enter then pressed another button). }
+    [Test] procedure Test_TaskDialog_Probe_KeepsFocus_EnterStillPressesTheFocusedButton;
+    { A button the app disabled stays disabled after a role-word click is tried on it, and nothing is clicked. }
+    [Test] procedure Test_TaskDialog_Probe_ButtonTheAppDisabled_StaysDisabled;
 
     { A caption substring that two buttons share ('all' in 'Yes to All' and 'No to All') is refused, never sent to the first. }
     [Test] procedure Test_TaskDialog_SubstringOnTwoButtons_IsRefused;
@@ -806,6 +815,121 @@ begin
   Th := TTaskDlgButtonsThread.Create('AP_TEST_X1_DEREF_' + ASelector, ['Ja', 'Nein', 'Abbrechen'], [IDYES, IDNO, IDABORT], IDYES);
   try
     CheckTaskDialogRefused(Th, ASelector, AExpectedReason);
+  finally
+    FinishTaskDlgThread(Th);
+  end;
+end;
+
+
+{ The window that holds the keyboard focus in the thread that owns ADlg (0 when none). Works across threads, unlike GetFocus. }
+function FocusOfDialogThread(ADlg: HWND): HWND;
+var
+  Info: TGUIThreadInfo;
+begin
+  FillChar(Info, SizeOf(Info), 0);
+  Info.cbSize := SizeOf(Info);
+  if GetGUIThreadInfo(GetWindowThreadProcessId(ADlg, nil), Info)
+  then Result := Info.hwndFocus
+  else Result := 0;
+end;
+
+
+type
+  TFindButtonCtx = record
+    Caption: String;
+    Found  : HWND;
+  end;
+  PFindButtonCtx = ^TFindButtonCtx;
+
+
+function FindButtonEnumProc(AWnd: HWND; AParam: LPARAM): BOOL; stdcall;
+var
+  Ctx: PFindButtonCtx;
+  Buf: array[0..255] of Char;
+begin
+  Ctx := PFindButtonCtx(AParam);
+  GetClassName(AWnd, Buf, Length(Buf));
+  if SameText(String(Buf), 'Button') then
+    begin
+      { The dialog runs on another thread, so this read is a cross-thread send; the dialog thread pumps, so it answers. }
+      GetWindowText(AWnd, Buf, Length(Buf));
+      if String(Buf) = Ctx.Caption then
+        begin
+          Ctx.Found := AWnd;
+          EXIT(FALSE);
+        end;
+    end;
+  Result := TRUE;
+end;
+
+
+{ The Button window of ADlg whose caption is ACaption (0 when none). }
+function ButtonByCaption(ADlg: HWND; const ACaption: String): HWND;
+var
+  Ctx: TFindButtonCtx;
+begin
+  Ctx.Caption := ACaption;
+  Ctx.Found   := 0;
+  EnumChildWindows(ADlg, @FindButtonEnumProc, LPARAM(@Ctx));
+  Result := Ctx.Found;
+end;
+
+
+procedure TNativeDialogTests.Test_TaskDialog_Probe_KeepsFocus_EnterStillPressesTheFocusedButton;
+var
+  Th: TTaskDlgButtonsThread;
+  Dlg: NativeUInt;
+  Found: NativeUInt;
+  NeinWnd, FocusBefore, FocusAfter: HWND;
+begin
+  { Nein is the default button, so it holds the focus; the probe of IDNO disables exactly that button for a moment. }
+  Th := TTaskDlgButtonsThread.Create('AP_TEST_PROBE_FOCUS', ['Ja', 'Nein'], [IDYES, IDNO], IDNO);
+  try
+    Dlg := WaitForDialog(Th.Caption, Th.Done);
+    Assert.IsTrue(Dlg <> 0, 'the Task Dialog was not found (TaskDialogIndirect returned ' + IntToStr(Th.Returned) + ')');
+    NeinWnd := ButtonByCaption(HWND(Dlg), 'Nein');
+    Assert.IsTrue(NeinWnd <> 0, 'the Nein button window was not listed');
+    FocusBefore := FocusOfDialogThread(HWND(Dlg));
+    Assert.AreEqual(NativeUInt(NeinWnd), NativeUInt(FocusBefore), 'precondition: the default button Nein holds the focus');
+
+    Assert.IsTrue(FindTaskDialogButton(Dlg, IDNO, Found), 'the probe found no button for IDNO');
+    Assert.AreEqual(NativeUInt(NeinWnd), Found, 'the probe tied IDNO to the wrong window');
+
+    FocusAfter := FocusOfDialogThread(HWND(Dlg));
+    Assert.AreEqual(NativeUInt(FocusBefore), NativeUInt(FocusAfter), 'the probe moved the keyboard focus');
+    Assert.IsTrue(IsWindowEnabled(NeinWnd), 'the probe left Nein disabled');
+
+    { Enter on the focused window must press Nein, as it did before the probe. }
+    PostMessage(FocusAfter, WM_KEYDOWN, VK_RETURN, $001C0001);
+    PostMessage(FocusAfter, WM_KEYUP,   VK_RETURN, LPARAM($C01C0001));
+    Assert.IsTrue(Th.Done.WaitFor(3000) = wrSignaled, 'Enter did not close the Task Dialog');
+    Assert.AreEqual(IDNO, Th.Returned, 'Enter pressed another button after the probe');
+  finally
+    FinishTaskDlgThread(Th);
+  end;
+end;
+
+
+procedure TNativeDialogTests.Test_TaskDialog_Probe_ButtonTheAppDisabled_StaysDisabled;
+var
+  Th: TTaskDlgButtonsThread;
+  Dlg: NativeUInt;
+  NeinWnd: HWND;
+  Res: DWORD_PTR;
+begin
+  Th := TTaskDlgButtonsThread.Create('AP_TEST_PROBE_APPDISABLED', ['Ja', 'Nein', 'Abbrechen'], [IDYES, IDNO, IDABORT], IDYES);
+  try
+    Dlg := WaitForDialog(Th.Caption, Th.Done);
+    Assert.IsTrue(Dlg <> 0, 'the Task Dialog was not found (TaskDialogIndirect returned ' + IntToStr(Th.Returned) + ')');
+    NeinWnd := ButtonByCaption(HWND(Dlg), 'Nein');
+    Assert.IsTrue(NeinWnd <> 0, 'the Nein button window was not listed');
+
+    { The app disables Nein, as its Task Dialog callback may do. }
+    Assert.IsTrue(SendMessageTimeout(HWND(Dlg), TDM_ENABLE_BUTTON, IDNO, 0, SMTO_ABORTIFHUNG, 2000, @Res) <> 0, 'could not disable Nein');
+    Assert.IsFalse(IsWindowEnabled(NeinWnd), 'precondition: Nein is disabled');
+
+    CheckTaskDialogRefused(Th, 'no', 'button_not_found');
+    Assert.IsFalse(IsWindowEnabled(NeinWnd), 'the probe enabled a button the app had disabled');
   finally
     FinishTaskDlgThread(Th);
   end;
