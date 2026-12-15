@@ -447,8 +447,9 @@ Lists and dismisses the native OS dialogs that the component tools cannot see.
   `hwnd` picks one dialog when several are stacked; omit it for the topmost.
   The answer adds `{clicked, clickedId, clickedCaption, dialogHwnd, via, reason?}`.
   When `clicked:false`, `reason` is `no_dialog`, `button_not_found` (no button matches, or a role that no button of the dialog has), `button_ambiguous` (two or more buttons match: pick the button by its full caption), `button_disabled` or `send_failed` (button found, but the OS reported the click was not delivered).
-- **On a Task Dialog (a default `ShowMessage`/`MessageDlg`) every button lists `id: 0`.** Pick a button by its caption.
-  A role works there only when it is also the caption (`no` on an English `No` button); on a translated dialog (`Nein`) a role answers `button_not_found`, and `0` answers `button_ambiguous` when the dialog has two or more buttons.
+- **On a Task Dialog (a default `ShowMessage`/`MessageDlg`) every button lists `id: 0`.** A caption or a role picks the button; a number does not.
+  A role also works on a translated dialog (`no` on a `Nein` button): the bridge finds the button through the dialog's own button id (bridge 3.9.0 or later; an older bridge answers `button_not_found` there). It disables that button for about half a millisecond to find it, then enables it again and gives the keyboard focus back.
+  `0` answers `button_ambiguous` when the dialog has two or more buttons.
 - `via` is `BN_CLICKED`: the button's own click notification, sent to the button's parent window, the same message a real click on that button sends.
   It works also when the dialog is not the active window, and the bridge never activates the dialog.
   A bridge older than 3.8.0 can also answer `via:'WM_COMMAND'` (sent by id, blind) and may click the WRONG button of a Task Dialog (its default button): call `dismiss_dialog` again with no `button` to see whether the dialog is gone, and do not answer a destructive Yes/No Task Dialog with such a bridge.
