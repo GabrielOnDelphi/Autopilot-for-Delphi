@@ -77,6 +77,9 @@ type
     { A real Vista Save dialog (IFileSaveDialog): the name typed into its File name box is the name the dialog returns. }
     [Test] procedure Test_FileSaveDialog_FileNameAndSave_ReturnsThatName;
     [Test] procedure Test_FileSaveDialog_FileNameOnly_LeavesTheDialogUp_ThenSaveReturnsThatName;
+    { Save over a file that exists, with FOS_OVERWRITEPROMPT, called on the dialog's own thread as in the bridge: the "replace?" box opens inside the Save click.
+      The call must return while that box is up; otherwise the bridge command waits for the box and answers -32004. }
+    [Test] procedure Test_FileSaveDialog_SaveOverExistingFile_ReturnsWhileTheReplaceBoxIsUp;
     { A dialog with no File name box: the name is refused, nothing is clicked, the box stays up. }
     [Test] procedure Test_MessageBox_FileName_IsRefused_NothingClicked;
     [Test] procedure Test_NoDialogUp_FileNameReturnsNoDialog;
@@ -548,6 +551,149 @@ begin
       Result := FindDialogByCaption(ACaption, BtnCount);
       if Result = 0 then TThread.Sleep(50);
     end;
+end;
+
+
+type
+  { A Vista Save dialog with FOS_OVERWRITEPROMPT whose File name box is filled and whose Save button is clicked by SetNativeDialogFileName on the DIALOG'S OWN thread, from a thread timer inside the dialog's modal loop.
+    That is the thread a real app's bridge runs on: the dialog is modal on the main thread and the command runs there too, so the click is a same-thread call.
+    CallReturned is set when SetNativeDialogFileName returns; CallMs is how long it ran. }
+  TSaveOverThread = class(TThread)
+  public
+    Title       : String;
+    FileName    : String;
+    Returned    : HRESULT;
+    ResultPath  : String;
+    CallDone    : Boolean;
+    CallReason  : String;
+    CallClicked : Integer;
+    CallMs      : UInt64;
+    CallReturned: TEvent;
+    Done        : TEvent;
+    constructor Create(const ATitle, AFileName: String);
+    destructor Destroy; override;
+    procedure Execute; override;
+  end;
+
+
+constructor TSaveOverThread.Create(const ATitle, AFileName: String);
+begin
+  Title        := ATitle;
+  FileName     := AFileName;
+  Returned     := E_FAIL;
+  CallReturned := TEvent.Create(nil, True, False, '');
+  Done         := TEvent.Create(nil, True, False, '');
+  inherited Create(False);
+end;
+
+
+destructor TSaveOverThread.Destroy;
+begin
+  inherited;
+  FreeAndNil(Done);
+  FreeAndNil(CallReturned);
+end;
+
+
+{ Runs in the modal loop of the Save dialog, on its thread. Waits for the dialog window, then fills the name and clicks Save, once. }
+procedure SaveOverTimerProc(AWnd: HWND; AMsg: UINT; AIdEvent: UINT_PTR; ATime: DWORD); stdcall;
+var
+  Th: TSaveOverThread;
+  Dlg, Resolved: NativeUInt;
+  BtnCount: Integer;
+  NameSet: Boolean;
+  ClickedCap, Via: String;
+  Junk: TArray<NativeUInt>;
+  Start: UInt64;
+begin
+  Th := TThread.CurrentThread AS TSaveOverThread;
+  Dlg := FindDialogByCaption(Th.Title, BtnCount);
+  if Dlg = 0 then EXIT;   // not up yet: the next tick tries again
+  KillTimer(0, AIdEvent);
+  Junk := nil;
+  Start := TThread.GetTickCount64;
+  Th.CallDone := SetNativeDialogFileName(Junk, Dlg, Th.FileName, 'ok', NameSet, Th.CallClicked, ClickedCap, Resolved, Th.CallReason, Via);
+  Th.CallMs := TThread.GetTickCount64 - Start;
+  Th.CallReturned.SetEvent;
+end;
+
+
+procedure TSaveOverThread.Execute;
+var
+  Hr: HRESULT;
+  Dlg: IFileDialog;
+  Item: IShellItem;
+  P: LPWSTR;
+  Opts: DWORD;
+  TimerId: UINT_PTR;
+begin
+  Hr := CoInitializeEx(NIL, COINIT_APARTMENTTHREADED);
+  try
+    Dlg := NIL;
+    Item := NIL;
+    Returned := CoCreateInstance(CLSID_FileSaveDialog, NIL, CLSCTX_INPROC_SERVER, IFileDialog, Dlg);
+    if Succeeded(Returned) then
+      begin
+        Dlg.SetTitle(PChar(Title));
+        Opts := 0;
+        Dlg.GetOptions(Opts);
+        Dlg.SetOptions(Opts or FOS_OVERWRITEPROMPT);
+        TimerId := SetTimer(0, 0, 100, @SaveOverTimerProc);
+        Returned := Dlg.Show(0);
+        KillTimer(0, TimerId);
+        if Succeeded(Returned) and Succeeded(Dlg.GetResult(Item)) and (Item <> NIL) then
+          if Succeeded(Item.GetDisplayName(SIGDN_FILESYSPATH, P)) then
+            begin
+              ResultPath := P;
+              CoTaskMemFree(P);
+            end;
+      end;
+    Item := NIL;   // release before CoUninitialize
+    Dlg := NIL;
+  finally
+    if Succeeded(Hr)
+    then CoUninitialize;
+    Done.SetEvent;
+  end;
+end;
+
+
+{ A file in the test output folder beside Tests.exe (C:\Projects\Unit Testing.md, section "Test output files"); the folder is created on first use. A folder named Temp is ignored by .gitignore. }
+function TestOutputFile(const AFileName: String): String;
+var
+  Folder: String;
+begin
+  Folder := ExtractFilePath(ParamStr(0)) + 'Temp\TestOutput\';
+  ForceDirectories(Folder);
+  Result := Folder + AFileName;
+end;
+
+
+{ The first dialog of this process that is not AExcept; 0 when there is none. Also gives its caption and button captions, for a failure message. }
+function OtherDialog(AExcept: NativeUInt; OUT ADescription: String): NativeUInt;
+var
+  NoExclude: TArray<NativeUInt>;
+  Arr: TJSONArray;
+  i: Integer;
+  Node: TJSONObject;
+begin
+  Result := 0;
+  ADescription := '';
+  NoExclude := nil;
+  Arr := EnumerateNativeDialogs(NoExclude);
+  try
+    for i := 0 to Arr.Count - 1 do
+      begin
+        Node := Arr.Items[i] AS TJSONObject;
+        if NativeUInt(Node.GetValue<Int64>('hwnd')) <> AExcept then
+          begin
+            ADescription := Node.ToJSON;
+            EXIT(NativeUInt(Node.GetValue<Int64>('hwnd')));
+          end;
+      end;
+  finally
+    FreeAndNil(Arr);
+  end;
 end;
 
 
@@ -1047,6 +1193,59 @@ begin
     Assert.AreEqual(S_OK, Th.Returned, 'Show did not return S_OK: the dialog was cancelled or failed');
     Assert.AreEqual(Name, Th.ResultPath, 'the dialog returned another file name');
   finally
+    FinishByCancel(Th, Th.Done, Dlg);
+  end;
+end;
+
+
+procedure TNativeDialogTests.Test_FileSaveDialog_SaveOverExistingFile_ReturnsWhileTheReplaceBoxIsUp;
+var
+  Th: TSaveOverThread;
+  Dlg, Confirm, Resolved: NativeUInt;
+  ClickedId: Integer;
+  ClickedCap, Reason, Via, Name, BoxInfo, Info: String;
+  ReturnedWhileBoxUp: Boolean;
+  Junk: TArray<NativeUInt>;
+  Deadline: UInt64;
+  Stream: TFileStream;
+begin
+  Junk := nil;
+  Dlg := 0;
+  Confirm := 0;
+  Name := TestOutputFile('T91 Save over existing file.txt');
+  Stream := TFileStream.Create(Name, fmCreate);   // the file must exist, so the Save click asks to replace it
+  FreeAndNil(Stream);
+  Th := TSaveOverThread.Create('AP_TEST_T91_SAVE_OVER', Name);
+  try
+    Dlg := WaitForDialog(Th.Title, Th.Done);
+    Assert.IsTrue(Dlg <> 0, 'the Save dialog was not found (Show returned $' + IntToHex(Th.Returned, 8) + ')');
+
+    { # The replace box comes up }
+    Deadline := TThread.GetTickCount64 + 5000;
+    while (Confirm = 0) and (TThread.GetTickCount64 < Deadline) and (Th.Done.WaitFor(0) <> wrSignaled) do
+      begin
+        Confirm := OtherDialog(Dlg, BoxInfo);
+        if Confirm = 0 then TThread.Sleep(50);
+      end;
+    Assert.IsTrue(Confirm <> 0, 'no replace box came up (dialog closed: ' + BoolToStr(Th.Done.WaitFor(0) = wrSignaled, TRUE) + ', call returned: ' + BoolToStr(Th.CallReturned.WaitFor(0) = wrSignaled, TRUE) + ')');
+
+    { # Did the call return while the box is up? }
+    ReturnedWhileBoxUp := Th.CallReturned.WaitFor(1500) = wrSignaled;
+
+    { # Answer the box: Yes replaces the file and closes the Save dialog }
+    Assert.IsTrue(ClickNativeDialogButton(Junk, Confirm, 'yes', ClickedId, ClickedCap, Resolved, Reason, Via), 'the click on yes in the replace box failed (' + Reason + '), box: ' + BoxInfo);
+    Confirm := 0;
+    Assert.IsTrue(Th.Done.WaitFor(3000) = wrSignaled, 'the Save dialog did not close after Yes in the replace box');
+    Assert.IsTrue(Th.CallReturned.WaitFor(1000) = wrSignaled, 'SetNativeDialogFileName never returned');
+    Info := ' (call ran ' + IntToStr(Th.CallMs) + ' ms, reason "' + Th.CallReason + '", box: ' + BoxInfo + ')';
+    Assert.AreEqual(S_OK, Th.Returned, 'Show did not return S_OK' + Info);
+    Assert.AreEqual(Name, Th.ResultPath, 'the dialog returned another file name' + Info);
+    Assert.IsTrue(Th.CallDone, 'SetNativeDialogFileName returned false' + Info);
+    Assert.AreEqual(IDOK, Th.CallClicked, 'the click went to another button' + Info);
+    Assert.IsTrue(ReturnedWhileBoxUp, 'SetNativeDialogFileName waited for the replace box to be answered' + Info);
+  finally
+    if (Confirm <> 0) and IsWindow(HWND(Confirm))
+    then ClickNativeDialogButton(Junk, Confirm, 'no', ClickedId, ClickedCap, Resolved, Reason, Via);
     FinishByCancel(Th, Th.Done, Dlg);
   end;
 end;

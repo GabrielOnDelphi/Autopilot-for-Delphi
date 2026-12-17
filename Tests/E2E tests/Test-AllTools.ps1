@@ -930,12 +930,13 @@ try {
     ExpectCode 'send_keys: a label cannot take the focus' $r -32005
   }
 
-  # The demos register demo.setName and demo.increment (RegisterAutopilotCommands in the demo form).
+  # The demos register demo.setName and demo.increment (RegisterAutopilotCommands in the demo form); the FMX demo also demo.scrollFixture and demo.absoluteRect.
   Section 'call_method' {
     $r = Tool 'call_method' @{ pid = $script:TargetPid }
     $names = @(); if (IsOk $r) { $names = @($r.J.result.commands | ForEach-Object { [string]$_.name }) }
     $descOk = (IsOk $r) -and (@($r.J.result.commands | Where-Object { [string]::IsNullOrEmpty([string]$_.description) }).Count -eq 0)
-    Case 'call_method without name: the sorted command list with descriptions' ($descOk -and (($names -join ',') -ceq 'demo.increment,demo.setName')) 'demo.increment,demo.setName, each with a description' (Describe $r)
+    $expectedNames = if ($IsVcl) { 'demo.increment,demo.setName' } else { 'demo.absoluteRect,demo.increment,demo.scrollFixture,demo.setName' }
+    Case 'call_method without name: the sorted command list with descriptions' ($descOk -and (($names -join ',') -ceq $expectedNames)) "$expectedNames, each with a description" (Describe $r)
 
     $r = Tool 'call_method' @{ pid = $script:TargetPid; name = 'demo.setName'; args = @{ text = 'viaCommand' } }
     Case 'call_method demo.setName: the handler result' ((IsOk $r) -and ([string]$r.J.result.name -ceq 'demo.setName') -and ([string]$r.J.result.result.echo -ceq 'viaCommand')) 'ok, result.name=demo.setName, result.result.echo=viaCommand' (Describe $r)

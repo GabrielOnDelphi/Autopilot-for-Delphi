@@ -536,6 +536,7 @@ begin
   Assert.AreEqual('', FindGetItBridgeEntry(''), 'empty Library Path');
   Assert.AreEqual('', FindGetItBridgeEntry('C:\Projects\Autopilot\Source\Bridge;$(BDS)\lib'), 'a bridge folder that GetIt did not install');
   Assert.AreEqual('', FindGetItBridgeEntry('$(BDSCatalogRepository)\SomeOther\Source;$(BDSCatalogRepository)\X\Source\Bridges'), 'catalog entries of other packages');
+  Assert.AreEqual('', FindGetItBridgeEntry('$(BDSCatalogRepository)\OtherVendor-1.0\Source\Bridge'), 'another GetIt package that also has a Source\Bridge folder');
 end;
 
 
