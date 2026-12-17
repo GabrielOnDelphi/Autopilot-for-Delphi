@@ -12,7 +12,7 @@ UNIT Autopilot.IdeBridge.Register;
 
    StartBridge does nothing when the bridge already runs, so a second Register call is harmless.
    No finalization here: the finalization of Autopilot.Bridge.Vcl calls StopBridge when the package unloads,
-   and the finalization of Autopilot.IdeBridge.Commands removes the ide.* commands.
+   and the finalization of Autopilot.IdeBridge.Commands and Autopilot.IdeBridge.UiCommands removes the ide.* commands.
 =============================================================================================================}
 
 INTERFACE
@@ -22,13 +22,14 @@ procedure Register;
 IMPLEMENTATION
 
 USES
-  Autopilot.Bridge.Vcl, Autopilot.IdeBridge.Commands;
+  Autopilot.Bridge.Vcl, Autopilot.IdeBridge.Commands, Autopilot.IdeBridge.UiCommands;
 
 
 procedure Register;
 begin
   Autopilot.Bridge.Vcl.StartBridge;
   RegisterIdeCommands;   // the ide.* commands of call_method; registering again replaces them
+  RegisterIdeUiCommands; // optional: menus, editor, Error Insight, tree views; remove this line to leave them out
 end;
 
 

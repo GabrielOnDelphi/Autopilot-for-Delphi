@@ -3,7 +3,7 @@
 ## What the package does
 
 `Autopilot.IdeBridge` is a design-time package that loads the Autopilot VCL bridge into the Delphi IDE itself (`bds.exe`).
-The IDE calls the package's `Register` routine at start, and `Register` calls `StartBridge`, then registers four IDE commands (section "IDE commands (call_method)").
+The IDE calls the package's `Register` routine at start, and `Register` calls `StartBridge`, then registers the IDE commands (section "IDE commands (call_method)").
 From then on the Autopilot MCP tools drive the IDE the same way they drive your own application: they read the IDE's forms, click its buttons, run its actions and take screenshots.
 A design-time package shares the VCL with the IDE, so `list_tree` shows the IDE's own forms (`AppBuilder` is the main window, then `PropertyInspector`, `ProjectManagerForm`, `MessageViewForm` and the rest).
 
@@ -17,7 +17,7 @@ A design-time package shares the VCL with the IDE, so `list_tree` shows the IDE'
 
 The package contains these units:
 
-- `Autopilot.IdeBridge.Register` and `Autopilot.IdeBridge.Commands` (this folder; the second one holds the IDE commands)
+- `Autopilot.IdeBridge.Register`, `Autopilot.IdeBridge.Commands` and `Autopilot.IdeBridge.UiCommands` (this folder; the last two hold the IDE commands, and `UiCommands` is optional)
 - `Autopilot.Bridge.Core`, `Autopilot.Bridge.Log`, `Autopilot.Bridge.Transport`, `Autopilot.Bridge.NamedPipe`, `Autopilot.Bridge.NativeDialogs`, `Autopilot.Bridge.Worker`, `Autopilot.Bridge.Vcl`, `Autopilot.Bridge.Commands` (from `Source\Bridge\`; the last one holds the list of commands that an app registers)
 
 It requires the packages `rtl`, `vcl`, `vclimg` and `designide`, and it is design-time only (`{$DESIGNONLY}`).
@@ -67,7 +67,7 @@ The bridge starts as soon as the IDE loads the package, and at every later start
    `attach` finds the IDE (the process `bds.exe`).
    When other Autopilot targets run at the same time, pass the pid of `bds.exe` to `attach`.
 3. Call `call_method` without a name.
-   The answer lists the four `ide.` commands.
+   The answer lists the `ide.` commands.
 4. Call `list_tree` with `formsOnly`, to get only the form nodes.
    Then call `list_tree` with `form` for the one form you need.
 
@@ -87,7 +87,7 @@ So never list `AppBuilder` (the main window) whole.
 
 The MCP tool `call_method` runs a command that the app registered by name; without a name, it lists the registered commands with their descriptions.
 Only a registered command can be called: no other routine of the IDE is reachable through `call_method`.
-The package registers these four commands, through the Open Tools API (the IDE's own interface for packages):
+The unit `Autopilot.IdeBridge.Commands` registers these four commands, through the Open Tools API (the IDE's own interface for packages):
 
 | Command | Arguments | Answer |
 |---|---|---|
@@ -103,7 +103,7 @@ Measured answers:
 - `ide.openProject` of a console project (with `timeoutMs` 60000) answered `opened:true` in 1154 ms.
 - `ide.build` with `mode` = `build` answered `succeeded:true` in 416 ms; with `mode` = `make`, in 89 ms.
 - `ide.build` with `mode` = `bogus` answered `-32603 EArgumentException: ide.build args.mode must be make or build (got bogus)`.
-- An unknown command name answered `-32001`, and the message lists the four names.
+- An unknown command name answered `-32001`, and the message lists the registered names.
 
 A build can take long: give `call_method` a `timeoutMs` such as 120000.
 
@@ -117,6 +117,28 @@ The dialog (`ProgressForm`) then shows the counts.
 Read them with `get_text`: `ProgressForm.Action` (`Failed`), `ProgressForm.ErrorCount`, `ProgressForm.WarningCount`, `ProgressForm.HintCount`.
 Then close the dialog with `click ProgressForm.CancelButton` and `mode=message`.
 Not tested: a failed build with the Compiling dialog off (IDE option "Show compiler progress").
+
+### Optional commands for testing an IDE plugin
+
+The unit `Autopilot.IdeBridge.UiCommands` adds seven commands that help to test an IDE plugin.
+It is optional: without the line `RegisterIdeUiCommands` in `Autopilot.IdeBridge.Register`, none of them exists.
+
+| Command | Arguments | Answer |
+|---|---|---|
+| `ide.listMenu` | `path`: captions separated by ` > ` | `items`: `caption`, `enabled`, `hasSubmenu` of the visible items |
+| `ide.clickMenu` | `path`: as above | `clicked` (Boolean; `false` when the item is disabled); the answer comes back before the click runs |
+| `ide.activeEditor` | `withText`: Boolean (default `false`) | `file` (`null` when no editor is open), `line`, `col`, `modified`, and `text` on request |
+| `ide.openFile` | `fileName`; `line` and `col` (optional) | `file`, `line`, `col`; it shows the code view, also for a form unit |
+| `ide.errorInsight` | `fileName` of an open module | `errors`: `line`, `col`, `text` |
+| `ide.codeInsightManagers` | none | `managers`: `name`, `id`, `enabled`, `handlesPas` |
+| `ide.treeNodes` | `form`: name or caption; `index`, `select`, `maxNodes` (optional) | `total` and `nodes`: `index`, `level`, `text` |
+
+Example: `ide.clickMenu` with `path` = `Tools > Options...` opens the Options dialog.
+
+- The menu commands find an item by its caption, because a plugin often creates its items in code and leaves their names empty.
+  The separator is ` > ` with the blanks, because a caption may itself contain `>`.
+- Error Insight works in the background: right after `ide.openFile` the list can still be empty.
+- `ide.treeNodes` reads a `TCustomTreeView`. The virtual trees of the IDE itself (the Options dialog, the Messages view) are not one, and the command answers that there is no tree view.
 
 ## What works and what does not
 
@@ -132,7 +154,7 @@ Not tested: a failed build with the Compiling dialog off (IDE option "Show compi
   Use `screenshot` of `MessageViewForm` instead.
   If the Messages view is hidden in your layout, open it first with `execute_action MessageViewForm.ViewMessagesCommand`.
 - **A clean close of the IDE stops the bridge.**
-  When the package unloads, `StopBridge` runs and deletes the discovery file, and the four IDE commands are removed.
+  When the package unloads, `StopBridge` runs and deletes the discovery file, and the IDE commands are removed.
 
 ## Uninstall
 
