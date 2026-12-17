@@ -1,7 +1,7 @@
 ﻿unit Autopilot.Bridge.NativeDialogs;
 
 {=============================================================================================================
-   2026.12.15
+   2026.12.17
    www.GabrielMoraru.com
 --------------------------------------------------------------------------------------------------------------
    - Native Win32 dialog escape hatch: reaches MessageBox / Task Dialog / common dialogs with no TComponent
@@ -30,8 +30,8 @@ function EnumerateNativeDialogs(const AExclude: array of NativeUInt): TJSONArray
   ASelector accepts a caption (exact, case-insensitive, '&' accelerator stripped), a role keyword ('ok'/'cancel'/'yes'/'no'/'retry'/'abort'/'ignore'/'close'/'tryagain'/'continue'/'help', matched by the button's control id, on a Task Dialog by its Task Dialog button id: FindTaskDialogButton), a caption substring, or a numeric control id.
   The selector must name exactly ONE child Button window: nothing is ever sent by id alone.
   Returns TRUE and sets AClickedId / AClickedCaption / AResolvedDlg on a dispatched click. AClickedId is 0 for a Task Dialog button (it has no control id).
-  On FALSE, AReason is 'no_dialog' (nothing matched), 'button_not_found', 'button_ambiguous' (two or more buttons match: id 0 on a Task Dialog, a shared caption substring), 'button_disabled', or 'send_failed' (the button was found but SendMessageTimeout did not complete).
-  AVia is always 'BN_CLICKED': the button's own click notification, sent to the button's parent window. A bridge older than 3.8.0 could also answer 'WM_COMMAND' (a blind send by id). }
+  On FALSE, AReason is 'no_dialog' (nothing matched), 'button_not_found', 'button_ambiguous' (two or more buttons match: id 0 on a Task Dialog, a shared caption substring), 'button_disabled', or 'send_failed' (the button was found but the click could not be posted).
+  AVia is always 'BN_CLICKED': the button's own click notification, POSTED to the button's parent window, so the click runs after this returns (a box the click opens, such as "replace the file?", comes up after it). A bridge older than 3.8.0 could also answer 'WM_COMMAND' (a blind send by id). }
 function ClickNativeDialogButton(const AExclude: array of NativeUInt; ATargetDlg: NativeUInt;
   const ASelector: String; OUT AClickedId: Integer; OUT AClickedCaption: String;
   OUT AResolvedDlg: NativeUInt; OUT AReason: String; OUT AVia: String): Boolean;
@@ -641,37 +641,31 @@ begin
 end;
 
 
-{ Sends the button's own click notification; FALSE with AReason 'send_failed' when it could not be delivered. }
-function SendButtonClick(ABtn: HWND; AId: Integer; OUT AReason: String): Boolean;
+{ Posts the button's own click notification; FALSE with AReason 'send_failed' when it could not be queued. The click runs after this returns. }
+function PostButtonClick(ABtn: HWND; AId: Integer; OUT AReason: String): Boolean;
 var
   Parent: HWND;
-  Res: DWORD_PTR;
-  Sent: LRESULT;
   WParam: Winapi.Windows.WPARAM;
 begin
   AReason := '';
-  { The button's own click notification, sent where the button itself sends it: to its PARENT window ("The parent window of the button receives this notification code through the WM_COMMAND message", https://learn.microsoft.com/en-us/windows/win32/controls/bn-clicked), with its own id and its HWND in lParam.
+  { The button's own click notification, delivered where the button itself sends it: to its PARENT window ("The parent window of the button receives this notification code through the WM_COMMAND message", https://learn.microsoft.com/en-us/windows/win32/controls/bn-clicked), with its own id and its HWND in lParam.
     On a MessageBox the parent is the dialog. On a Task Dialog (Delphi's MessageDlg) it is NOT: each button sits in a CtrlNotifySink window inside a DirectUIHWND, with control id 0.
     Measured: WM_COMMAND id 0 sent to the Task Dialog itself makes it return its DEFAULT button (button 'No' gave Yes); sent to the CtrlNotifySink it returns the button clicked.
     Not BM_CLICK: "If the button is in a dialog box and the dialog box is not active, the BM_CLICK message might fail" (https://learn.microsoft.com/en-us/windows/win32/controls/bm-click), and activating the dialog would steal the focus.
     Seen failing: a MessageBox shown during start-up of a LightSaber app (DnaBaser5, Win64) ignored BM_CLICK; WM_COMMAND with its id closed it.
-    Same-thread send (the dialog lives on the main thread, where this runs), so the window proc runs synchronously; SMTO_ABORTIFHUNG guards the rare cross-thread dialog. }
+    POSTED, not sent. The dialog is modal on the main thread, where this runs, so a sent message runs the click handler inside this call.
+    Measured (Test_FileSaveDialog_SaveOverExistingFile_ReturnsWhileTheReplaceBoxIsUp): Save over a file that exists opens a "Confirm Save As" box inside that handler, so the sent click returned only after the box was answered; in the bridge the command would then answer -32004 after its 5000 ms timeout (derived from the timeout, not run through the worker).
+    Posted, the command answers first; the dialog's modal loop then runs the click. A command queued later wakes the main thread with a message posted after this one (VCL: TApplication.WakeMainThread in Vcl.Forms.pas; FMX: TPlatformWin.WakeMainThread in FMX.Platform.Win.pas), so it sees the click's effect: the dialog closed, or the new box. }
   Parent := GetParent(ABtn);
   if Parent = 0 then
     begin
       AReason := 'send_failed';
       EXIT(FALSE);
     end;
-  Res := 0;
   WParam := Winapi.Windows.WPARAM((AId and $FFFF) or (BN_CLICKED shl 16));
-  Sent := SendMessageTimeout(Parent, WM_COMMAND, WParam, LPARAM(ABtn), SMTO_ABORTIFHUNG, 4000, @Res);
-
-  { A zero return means the send never completed: the window died between our enumeration and the send, or a dialog owned by a non-main thread was hung and SMTO_ABORTIFHUNG bailed out.
-    Only the cross-thread case can actually trip it (for a same-thread window the proc is called directly and the timeout is ignored), but answering clicked:true for a click the OS says never landed would send the driver on to its next step against a dialog that is still up.
-    Res itself is NOT a success signal. }
-  Result := Sent <> 0;
+  Result := PostMessage(Parent, WM_COMMAND, WParam, LPARAM(ABtn));
   if not Result
-  then AReason := 'send_failed';
+  then AReason := 'send_failed';   // the window is gone, or its message queue is full
 end;
 
 
@@ -711,7 +705,7 @@ begin
       end;
 
     AVia := 'BN_CLICKED';
-    if not SendButtonClick(MatchBtn, MatchId, AReason) then EXIT;
+    if not PostButtonClick(MatchBtn, MatchId, AReason) then EXIT;
 
     AClickedId := MatchId;
     AClickedCaption := MatchCap;
@@ -798,7 +792,7 @@ begin
 
     { # Click }
     AVia := 'BN_CLICKED';
-    if not SendButtonClick(MatchBtn, MatchId, AReason) then EXIT;
+    if not PostButtonClick(MatchBtn, MatchId, AReason) then EXIT;
     AClickedId := MatchId;
     AClickedCaption := MatchCap;
     Result := TRUE;
