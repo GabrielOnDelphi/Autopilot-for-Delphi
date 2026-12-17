@@ -446,12 +446,16 @@ Lists and dismisses the native OS dialogs that the component tools cannot see.
   It must name exactly one button of the dialog: the bridge never clicks a button it guessed.
   `hwnd` picks one dialog when several are stacked; omit it for the topmost.
   The answer adds `{clicked, clickedId, clickedCaption, dialogHwnd, via, reason?}`.
-  When `clicked:false`, `reason` is `no_dialog`, `button_not_found` (no button matches, or a role that no button of the dialog has), `button_ambiguous` (two or more buttons match: pick the button by its full caption), `button_disabled` or `send_failed` (button found, but the OS reported the click was not delivered).
+  When `clicked:false`, `reason` is `no_dialog`, `button_not_found` (no button matches, or a role that no button of the dialog has), `button_ambiguous` (two or more buttons match: pick the button by its full caption), `button_disabled` or `send_failed` (button found, but the OS could not queue the click, e.g. the dialog closed at that moment).
 - **On a Task Dialog (a default `ShowMessage`/`MessageDlg`) every button lists `id: 0`.** A caption or a role picks the button; a number does not.
   A role also works on a translated dialog (`no` on a `Nein` button): the bridge finds the button through the dialog's own button id (bridge 3.9.0 or later; an older bridge answers `button_not_found` there). It disables that button for about half a millisecond to find it, then enables it again and gives the keyboard focus back.
   `0` answers `button_ambiguous` when the dialog has two or more buttons.
-- `via` is `BN_CLICKED`: the button's own click notification, sent to the button's parent window, the same message a real click on that button sends.
+- `via` is `BN_CLICKED`: the button's own click notification, posted to the button's parent window, the same message a real click on that button sends.
   It works also when the dialog is not the active window, and the bridge never activates the dialog.
+- **The click runs right after the answer (bridge 3.9.0 or later).** `clicked:true` means the click was delivered, not that the dialog closed or that the file was saved.
+  A click can open a second box: Save over a file that exists ("Confirm Save As - ... already exists. Do you want to replace it?", when the program asks for it, e.g. `TSaveDialog` with `ofOverwritePrompt`), or Open of a file that does not exist.
+  So after a Save or Open, call `dismiss_dialog` again with no `button` (or check the result in the app): an empty list means the dialog closed; a new box is listed with its `text`, and you answer it with `button`.
+  An older bridge sent the click and waited for it: in that case the call answered `-32004` with `started:true` after 5000 ms, although the click worked; call `dismiss_dialog` again for the new box.
   A bridge older than 3.8.0 can also answer `via:'WM_COMMAND'` (sent by id, blind) and may click the WRONG button of a Task Dialog (its default button): call `dismiss_dialog` again with no `button` to see whether the dialog is gone, and do not answer a destructive Yes/No Task Dialog with such a bridge.
 - **`waitMs`** (0..10000, default 0): right after the click that opens the dialog, the dialog may not be up yet, so the first call can list nothing or answer `reason: no_dialog`.
   With `waitMs` the MCP server asks again every 50 ms until a dialog is there, then answers (or clicks); when the time runs out, the last answer comes back as it is.
