@@ -1416,8 +1416,25 @@ begin
 end;
 
 
+{ TRUE for an internal layer that FMX's own hit test never stops on: not stored and HitTest = FALSE.
+  ControlAtPointIn still walks into such a layer, but never answers the layer itself.
+  The case it is for: the TContent layers that TCustomListBox puts on top of its items (FNoItemsContent, FContentOverlay in FMX.ListBox.pas);
+  without this rule a point on a list box item answers the list box.
+  A TScrollContent matches too; a point on bare scroll box content then answers the scroll box itself, as before.
+  The exception, a TTabItemContent (the page of a TTabItem, unstored, HitTest = FALSE): it lies below the tab header,
+  outside the TTabItem's own rectangle, so without it a point on an empty tab page would answer the TTabControl.
+  Matched by class name: FMX.TabControl declares the class in its implementation section. }
+function IsHelperLayer(AControl: TControl): Boolean;
+begin
+  Result := not AControl.Stored and not AControl.HitTest and not SameText(AControl.ClassName, 'TTabItemContent');
+end;
+
+
 { The topmost visible control in AParent's visual subtree whose rectangle holds APt (form client coordinates), NIL when none.
   The shape of TControl.ObjectAtPoint (FMX.Controls.pas): the children from the last (painted on top) to the first, a child is entered even when the point lies outside it unless that child clips its children, and a hit inside a child wins over the child itself.
+  The rectangle tested is the control's ClipRect, as TScrollContent.ObjectAtPoint does (FMX.Layouts.pas): for most controls 0..Width x 0..Height,
+  for the content of a scroll box or a list box the visible viewport (that content keeps the size of the viewport and moves by minus the scroll position).
+  An internal helper layer (IsHelperLayer) is walked into but never answered itself.
   Not ObjectAtPoint itself: it skips a disabled control (ShouldTestMouseHits) and a control with HitTest = FALSE (CheckHitTest), and a TLabel has HitTest = FALSE by default; it also enters style trees, which this walk skips (IsStyleTree). }
 function ControlAtPointIn(AParent: TFmxObject; const APt: TPointF; ADepth: Integer): TControl;
 var
@@ -1436,11 +1453,11 @@ begin
       C := TControl(Child);
       if not C.Visible then Continue;
       Local := C.AbsoluteToLocal(APt);
-      Inside := (Local.X >= 0) and (Local.X < C.Width) and (Local.Y >= 0) and (Local.Y < C.Height);
+      Inside := C.ClipRect.Contains(Local);
       if C.ClipChildren and not Inside then Continue;
       Result := ControlAtPointIn(C, APt, ADepth + 1);
       if Result <> NIL then EXIT;
-      if Inside then EXIT(C);
+      if Inside and not IsHelperLayer(C) then EXIT(C);
     end;
 end;
 
