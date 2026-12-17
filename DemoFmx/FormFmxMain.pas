@@ -1,7 +1,7 @@
 ﻿unit FormFmxMain;
 
 {=============================================================================================================
-   2026.10.06
+   2026.12.17
    www.GabrielMoraru.com
 --------------------------------------------------------------------------------------------------------------
    - FMX demo form for the Autopilot bridge.
@@ -10,7 +10,10 @@
      (btnDialog -> lblDialogResult), an action bound to a TButton and a TSpeedButton (actFixture -> lblActionResult),
      a label placed on a panel (pnlFixture.lblInPanel) for the path rule, a TRectangle for a TAlphaColor property,
      and a button whose label changes one second later (btnDelayed -> tmrDelayed -> lblDelayed) for wait_for.
-   - registerAutopilotCommands (called by the constructor): two app commands for the MCP tool call_method (demo.setName, demo.increment).
+   - Fixtures for list_tree x, y (DemoFmxTests.Main.pas): a scroll box with buttons far below its bottom (vsbFixture),
+     a list box with three items (lbxFixture) and a tab control with an empty page (tabFixture).
+   - registerAutopilotCommands (called by the constructor): the app commands for the MCP tool call_method
+     (demo.setName, demo.increment; for the list_tree x, y tests demo.scrollFixture and demo.absoluteRect).
 =============================================================================================================}
 
 interface
@@ -18,7 +21,7 @@ interface
 uses
   System.SysUtils, System.Classes, System.UITypes, System.Actions,
   FMX.Types, FMX.Controls, FMX.Forms, FMX.StdCtrls, FMX.Edit, FMX.Controls.Presentation, FMX.Objects, FMX.ActnList,
-  FMX.DialogService, FMX.Menus;
+  FMX.DialogService, FMX.Menus, FMX.Layouts, FMX.ListBox, FMX.TabControl;
 
 type
   TfrmFmxMain = class(TForm)
@@ -52,6 +55,18 @@ type
     mnuHelp        : TMenuItem;
     mnuCheckUpdates: TMenuItem;
     mnuAbout       : TMenuItem;
+    vsbFixture     : TVertScrollBox;
+    btnScroll1     : TButton;
+    btnScroll2     : TButton;
+    btnScroll3     : TButton;
+    btnScroll4     : TButton;
+    btnScroll5     : TButton;
+    lbxFixture     : TListBox;
+    lbiFirst       : TListBoxItem;
+    lbiSecond      : TListBoxItem;
+    lbiThird       : TListBoxItem;
+    tabFixture     : TTabControl;
+    tbiEmpty       : TTabItem;
     procedure btnIncrementClick(Sender: TObject);
     procedure edtNameKeyDown(Sender: TObject; var Key: Word; var KeyChar: WideChar; Shift: TShiftState);
     procedure actSaveExecute(Sender: TObject);
@@ -91,12 +106,46 @@ uses
   {$IFDEF ANDROID}
   Androidapi.Helpers, Androidapi.JNI.App, Androidapi.JNI.GraphicsContentViewText, Androidapi.JNI.Net,
   {$ENDIF}
-  System.JSON, Autopilot.Bridge.Core, Autopilot.Bridge.Commands;
+  System.Types, System.JSON, Autopilot.Bridge.Core, Autopilot.Bridge.Commands;
 
 
 const
-  CmdSetName   = 'demo.setName';
-  CmdIncrement = 'demo.increment';
+  CmdSetName       = 'demo.setName';
+  CmdIncrement     = 'demo.increment';
+  CmdScrollFixture = 'demo.scrollFixture';
+  CmdAbsoluteRect  = 'demo.absoluteRect';
+
+
+{ Lays out every scroll box (a TListBox is one too) from AControl up to the form.
+  The tests start this demo minimized, and there a scroll box does not lay out its content by itself
+  (measured: the position read back changed but the buttons did not move, and the three list box items overlapped).
+  RealignContent alone does not help (measured): a scroll box lays out its content only once its style has given it
+  the ContentLayout (TCustomScrollBox.DoRealign in FMX.Layouts.pas), so ApplyStyleLookup comes first. }
+procedure LayOutScrollBoxes(AControl: TControl);
+var
+  C: TControl;
+begin
+  C := AControl;
+  while C <> NIL do
+    begin
+      if C is TCustomScrollBox then
+        begin
+          TCustomScrollBox(C).ApplyStyleLookup;
+          TCustomScrollBox(C).RealignContent;
+        end;
+      C := C.ParentControl;
+    end;
+end;
+
+
+function RectToJson(const R: TRectF): TJSONObject;
+begin
+  Result := TJSONObject.Create;
+  Result.AddPair('left',   TJSONNumber.Create(R.Left));
+  Result.AddPair('top',    TJSONNumber.Create(R.Top));
+  Result.AddPair('right',  TJSONNumber.Create(R.Right));
+  Result.AddPair('bottom', TJSONNumber.Create(R.Bottom));
+end;
 
 
 { Registered here, not in the .dpr: before Application.Run, the FMX Application.CreateForm only queues the form (FMX.Forms, TApplication.CreateForm),
@@ -108,7 +157,8 @@ begin
 end;
 
 
-{ The app commands that the MCP tool call_method can call (sample for the E2E script; the same two as the VCL demo).
+{ The app commands that the MCP tool call_method can call: demo.setName and demo.increment (sample for the E2E script; the same two as the VCL demo),
+  and two that only the list_tree x, y tests of DemoFmxTests.Main.pas need (demo.scrollFixture, demo.absoluteRect).
   Without AUTOPILOT, RegisterAutopilotCommand does nothing. }
 procedure TfrmFmxMain.registerAutopilotCommands;
 begin
@@ -140,6 +190,41 @@ begin
       lblCounter.Text := IntToStr(FCounter);
       Result := TJSONObject.Create(TJSONPair.Create('counter', TJSONNumber.Create(FCounter)));
     end);
+
+  // The scroll box clamps the position, so the answer gives the position read back, never the one asked for.
+  RegisterAutopilotCommand(CmdScrollFixture, 'Scrolls vsbFixture to a vertical position. args: y (number). Returns viewportY (number, the position read back) and box (the rectangle of vsbFixture in form client coordinates).',
+    function(AArgs: TJSONObject): TJSONValue
+    var
+      V: TJSONValue;
+      Answer: TJSONObject;
+    begin
+      V := AArgs.GetValue('y');
+      if not (V is TJSONNumber)
+      then raise EArgumentException.Create(CmdScrollFixture + ' needs args.y (a number)');
+      LayOutScrollBoxes(vsbFixture);
+      vsbFixture.ViewportPosition := PointF(0, TJSONNumber(V).AsDouble);
+      vsbFixture.RealignContent;
+      Answer := TJSONObject.Create;
+      Answer.AddPair('viewportY', TJSONNumber.Create(vsbFixture.ViewportPosition.Y));
+      Answer.AddPair('box', RectToJson(vsbFixture.AbsoluteRect));
+      Result := Answer;
+    end);
+
+  RegisterAutopilotCommand(CmdAbsoluteRect, 'The rectangle of one control of this form in form client coordinates (its AbsoluteRect), the pixels of list_tree x, y. args: name (string, the Name of a control). Returns left, top, right, bottom (numbers).',
+    function(AArgs: TJSONObject): TJSONValue
+    var
+      V: TJSONValue;
+      Comp: TComponent;
+    begin
+      V := AArgs.GetValue('name');
+      if not (V is TJSONString)
+      then raise EArgumentException.Create(CmdAbsoluteRect + ' needs args.name (a string)');
+      Comp := FindComponent(TJSONString(V).Value);
+      if not (Comp is TControl)
+      then raise EArgumentException.Create(CmdAbsoluteRect + ': this form has no control named ' + TJSONString(V).Value);
+      LayOutScrollBoxes(TControl(Comp));
+      Result := RectToJson(TControl(Comp).AbsoluteRect);
+    end);
 end;
 
 
@@ -148,6 +233,8 @@ destructor TfrmFmxMain.Destroy;
 begin
   UnregisterAutopilotCommand(CmdSetName);
   UnregisterAutopilotCommand(CmdIncrement);
+  UnregisterAutopilotCommand(CmdScrollFixture);
+  UnregisterAutopilotCommand(CmdAbsoluteRect);
   inherited Destroy;
 end;
 

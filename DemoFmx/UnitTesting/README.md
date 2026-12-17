@@ -3,7 +3,9 @@
 This folder holds a DUnitX test project that drives the running FMX demo (`Autopilot.DemoFmx.exe`, one folder up) on Windows and checks what the demo shows.
 No AI and no MCP server take part.
 The test EXE talks directly to the Autopilot bridge inside the demo, through a named pipe.
-The tests are the same eight as the VCL demo tests in `DemoVCL\Push buttons\UnitTesting\`, with the FMX names and texts.
+Eight tests are the same as the VCL demo tests in `DemoVCL\Push buttons\UnitTesting\`, with the FMX names and texts.
+Four more are FMX only (`ListTreeAt_*`): `list_tree` with `x`, `y` must name the control drawn at that pixel inside a scrolled scroll box, on a list box item and on an empty tab page.
+They use `App.Call` for `list_tree` and two demo commands for `call_method` (`demo.scrollFixture`, `demo.absoluteRect`).
 
 | File | What it is |
 |---|---|

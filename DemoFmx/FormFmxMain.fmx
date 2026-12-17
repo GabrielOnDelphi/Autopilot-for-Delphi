@@ -3,7 +3,7 @@ object frmFmxMain: TfrmFmxMain
   Top = 0
   Caption = 'Autopilot for Delphi - FMX demo'
   ClientHeight = 584
-  ClientWidth = 450
+  ClientWidth = 650
   FormFactor.Width = 320
   FormFactor.Height = 480
   FormFactor.Devices = [Desktop]
@@ -6970,6 +6970,113 @@ object frmFmxMain: TfrmFmxMain
     Size.PlatformDefault = False
     Text = '-'
     TabOrder = 20
+  end
+  object vsbFixture: TVertScrollBox
+    Hint =
+      'Test fixture: a scroll box whose buttons reach far below it, for' +
+      ' list_tree x, y in a scrolled box'
+    Position.X = 470.000000000000000000
+    Position.Y = 180.000000000000000000
+    Size.Width = 170.000000000000000000
+    Size.Height = 100.000000000000000000
+    Size.PlatformDefault = False
+    TabOrder = 23
+    object btnScroll1: TButton
+      Hint = 'Test fixture: button 1 of 5 inside vsbFixture'
+      Position.X = 8.000000000000000000
+      Size.Width = 140.000000000000000000
+      Size.Height = 32.000000000000000000
+      Size.PlatformDefault = False
+      TabOrder = 0
+      Text = 'Scroll 1'
+    end
+    object btnScroll2: TButton
+      Hint = 'Test fixture: button 2 of 5 inside vsbFixture'
+      Position.X = 8.000000000000000000
+      Position.Y = 80.000000000000000000
+      Size.Width = 140.000000000000000000
+      Size.Height = 32.000000000000000000
+      Size.PlatformDefault = False
+      TabOrder = 1
+      Text = 'Scroll 2'
+    end
+    object btnScroll3: TButton
+      Hint = 'Test fixture: button 3 of 5 inside vsbFixture'
+      Position.X = 8.000000000000000000
+      Position.Y = 160.000000000000000000
+      Size.Width = 140.000000000000000000
+      Size.Height = 32.000000000000000000
+      Size.PlatformDefault = False
+      TabOrder = 2
+      Text = 'Scroll 3'
+    end
+    object btnScroll4: TButton
+      Hint = 'Test fixture: button 4 of 5 inside vsbFixture'
+      Position.X = 8.000000000000000000
+      Position.Y = 240.000000000000000000
+      Size.Width = 140.000000000000000000
+      Size.Height = 32.000000000000000000
+      Size.PlatformDefault = False
+      TabOrder = 3
+      Text = 'Scroll 4'
+    end
+    object btnScroll5: TButton
+      Hint = 'Test fixture: button 5 of 5 inside vsbFixture'
+      Position.X = 8.000000000000000000
+      Position.Y = 320.000000000000000000
+      Size.Width = 140.000000000000000000
+      Size.Height = 32.000000000000000000
+      Size.PlatformDefault = False
+      TabOrder = 4
+      Text = 'Scroll 5'
+    end
+  end
+  object lbxFixture: TListBox
+    Hint = 'Test fixture: a list box with three items, for list_tree x, y'
+    Position.X = 470.000000000000000000
+    Position.Y = 300.000000000000000000
+    Size.Width = 170.000000000000000000
+    Size.Height = 100.000000000000000000
+    Size.PlatformDefault = False
+    TabOrder = 24
+    DisableFocusEffect = True
+    DefaultItemStyles.ItemStyle = ''
+    DefaultItemStyles.GroupHeaderStyle = ''
+    DefaultItemStyles.GroupFooterStyle = ''
+    object lbiFirst: TListBoxItem
+      TabOrder = 0
+      Text = 'First item'
+    end
+    object lbiSecond: TListBoxItem
+      TabOrder = 1
+      Text = 'Second item'
+    end
+    object lbiThird: TListBoxItem
+      TabOrder = 2
+      Text = 'Third item'
+    end
+  end
+  object tabFixture: TTabControl
+    Hint =
+      'Test fixture: a tab control whose page is empty, for list_tree x' +
+      ', y'
+    Position.X = 470.000000000000000000
+    Position.Y = 410.000000000000000000
+    Size.Width = 170.000000000000000000
+    Size.Height = 90.000000000000000000
+    Size.PlatformDefault = False
+    TabIndex = 0
+    TabOrder = 25
+    TabPosition = PlatformDefault
+    object tbiEmpty: TTabItem
+      IsSelected = True
+      Size.Width = 60.000000000000000000
+      Size.Height = 26.000000000000000000
+      Size.PlatformDefault = False
+      StyleLookup = ''
+      TabOrder = 0
+      Text = 'Empty'
+    end
   end
   object lblWebsite: TLabel
     Align = Bottom
