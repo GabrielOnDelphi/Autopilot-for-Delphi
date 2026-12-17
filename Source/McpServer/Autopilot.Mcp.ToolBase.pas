@@ -42,7 +42,8 @@ function FindBridgeFolder(const AExeFolder: String): String;
 function BridgeWiringStepsFor(const ABridgeFolder: String; const AGetItEntry: String = ''): String;
 
 { The entry of ALibraryPath (a ';'-separated Delphi Library Path) that a GetIt install of the bridge added:
-  the first entry that contains 'CatalogRepository' (GetIt's install folder, $(BDSCatalogRepository)) and ends in Source\Bridge, with or without a trailing backslash.
+  the first entry that contains 'CatalogRepository' (GetIt's install folder, $(BDSCatalogRepository)), has a folder whose name starts with 'Autopilot' (the GetIt id AutopilotForDelphi, the ZIP root Autopilot-for-Delphi-<version>), and ends in Source\Bridge, with or without a trailing backslash.
+  Without the 'Autopilot' folder another GetIt package that also has a Source\Bridge folder would count as the bridge, and the AI would add no folder to the search path.
   Returns the entry as written (macros not expanded), or '' when there is none. }
 function FindGetItBridgeEntry(const ALibraryPath: String): String;
 
@@ -108,6 +109,7 @@ begin
     begin
       Trimmed := ExcludeTrailingPathDelimiter(Trim(Entry));
       if  (Pos('CATALOGREPOSITORY', UpperCase(Trimmed)) > 0)
+      and (Pos('\AUTOPILOT', UpperCase(Trimmed)) > 0)
       and SameText(Copy(Trimmed, Length(Trimmed) - Length('\Source\Bridge') + 1, MaxInt), '\Source\Bridge')
       then EXIT(Trim(Entry));
     end;
