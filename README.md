@@ -4,24 +4,24 @@
 
 **There is a big gap between Claude and your Delphi app. Autopilot closes it.**
 
-You already work hand in hand with an AI assistant: you give a prompt, the AI writes the code and compiles it. And then it stops dead. It cannot test the program for you. If your program has an OK button, you have to click it. The AI can’t.
+You already work hand in hand with an AI assistant: you give a prompt, the AI writes the code and compiles it. And then it stops dead. It cannot test the program for you. If your program has a button, you have to click it. The AI can’t. The AI needs you at the keyboard to push the buttons and report back.
 
-Everything past “compile” is on the far side of a chasm. The AI needs you at the keyboard to push the buttons and report back.
 
-What if magic exists? What if the AI could push the buttons itself, without a single change to your forms or your business code?
 
-Autopilot hands the controls of your running VCL/FMX app to the AI. The AI clicks the buttons, types into the edit boxes, reads the labels, reads and changes any published property, and takes screenshots.
+But what if magic exists? What if the AI could push the buttons itself, without a single change to your forms or your business code?
+
+Autopilot allows the AI to click the buttons, type into the edit boxes, read the labels, click the checkboxes, takes screenshots.
 It all happens in the background: Autopilot never moves your mouse, so you keep working while the AI tests your app.
 
-Full description: **[GabrielMoraru.com/autopilot](https://gabrielmoraru.com/my-delphi-code/autopilot-for-delphi/)**.
+
+
+Full program description: **[GabrielMoraru.com/autopilot](https://gabrielmoraru.com/my-delphi-code/autopilot-for-delphi/)**.
+
 
 
 ## How to install it
 
-1. Download this repository to a folder.
-2. Ask your AI to register the MCP server from that folder using [this prompt](https://gabrielmoraru.com/my-delphi-code/autopilot-for-delphi/).
-3. That's it.
-
+Ask your AI to install it using [this prompt](https://gabrielmoraru.com/my-delphi-code/autopilot-for-delphi/).
 
 ## How to use it
 
@@ -30,10 +30,10 @@ Ask the AI to run `DemoVCL\Push buttons\Autopilot.PushBtnsDemo.dproj`.
 Then ask it: *"List the controls of the Demo app, then click btnIncrement five times and confirm lblIncrement shows the correct answer (5)."*
 
 **Your own app:**   
-Ask the AI to wire Autopilot into your project.
+Ask the AI to wire Autopilot into your project. It will add a single line to your DPR file. That's it.
 Then talk to the AI about your app in plain words:
 
-> *"Start my app, type 'Magic' in the name field, press Save, and tell me what the status label says."*
+> *"Start my app, open the email and add the newest emails from customers to the Purchases, then press Save"*
 
 **Repeatable GUI tests, with no AI:**   
 Your DUnitX tests start the app, click, type, read the labels and check the result with `Assert`.
@@ -41,24 +41,21 @@ No AI/no tokens required.
 Sample: `DemoVCL\Push buttons\UnitTesting\Autopilot.DemoTests.dproj`.
 See [Automated GUI testing in Delphi](https://gabrielmoraru.com/my-delphi-code/automated-gui-testing-delphi/).
 
-
 ## Security
 
-- **Off in your release build:** the bridge exists only when you define `AUTOPILOT`.
-- **No network port and no firewall prompt:** on Windows, the AI reaches your app through a named pipe.
-- **Only your Windows user gets in:** Windows guards the pipe. No password or token is stored on your disk.
-- **Never reachable from another computer:** the pipe refuses every client that comes through the network.
+- Autopilot is installed only in your Debug builds. You don't have to do anything when you ship your Release build to your customers.
+- No open network ports.
+- No password or token is stored on your disk. The communication happens only between the AI agent and your app.
+- Never reachable from another computer - the pipe refuses every client that comes through the network.
 
 Details: [Security](https://gabrielmoraru.com/my-delphi-code/autopilot-for-delphi/#security).
 
-
 ## Supported platforms
 
-- Delphi: 10.3 Rio, 11 Alexandria, 12 Athens and 13 Florence. Users report that it works on Delphi 10.2 too.
-- Platforms: Win32, Win64 (VCL and FMX), Android (FMX). Mac to be added soon.
-- An AI assistant that speaks MCP: Claude Code, Kai, Claude Desktop, Cursor, Cline.
-- No third-party dependencies.
-
+- Delphi: 10.3 Rio to 13 Florence. Users report that it works on Delphi 10.2 too.
+- Platforms: Win32/64 (VCL and FMX), Android (FMX). Mac to be added soon.
+- Claude Code, Kai, Claude Desktop, Cursor, Cline.
+- No third-party dependencies - only PAS code in a single small folder.
 
 ## Related topics
 
@@ -73,11 +70,19 @@ Details: [Security](https://gabrielmoraru.com/my-delphi-code/autopilot-for-delph
 * [License](LICENSE)
 
 
+
+## About the author
+
+Gabriel Moraru is an electronics engineer with an M.Sc. in Software Engineering, Embarcadero MVP and the author of [LightSaber](https://github.com/GabrielOnDelphi/Delphi-LightSaber), a popular open-source Delphi library.
+He also wrote *Delphi in All Its Glory*, a five-book series (2,000+ pages) that goes from beginner Delphi to cross-platform FMX and [AI-assisted development](https://gabrielmoraru.com/the-delphi-in-all-its-glory-book-5-ai-assisted-development-for-delphi/).
+His work ranges from medical software and bioinformatics to robotics.
+More: [GabrielMoraru.com/about-me](https://gabrielmoraru.com/about-me/).
+
+
+
 ## Your support
 
-Did Autopilot change your life? (I know, you are not the first one to say that 😊)   
+Did Autopilot change your life? 😊  
 Give it a star on GitHub.
 
 ![Even the AI knows which button to click: give Autopilot for Delphi a star](Resources/Star%20bringer.jpg)
-
-!.(Resources/Star bringer - contributions.png)
