@@ -41,6 +41,12 @@ No AI/no tokens required.
 Sample: `DemoVCL\Push buttons\UnitTesting\Autopilot.DemoTests.dproj`.
 See [Automated GUI testing in Delphi](https://gabrielmoraru.com/my-delphi-code/automated-gui-testing-delphi/).
 
+## Before the test: compile
+
+The AI must compile your program before it can test it.  
+[AgentBuild for Delphi](https://gabrielmoraru.com/my-delphi-code/agentbuild-for-delphi/) (optional) makes that step cheaper: it turns the long MSBuild log into one short JSON answer.  
+If the build fails, the AI gets the error, the file and the line, and you pay for fewer tokens.
+
 ## Security
 
 - Autopilot is installed only in your Debug builds. You don't have to do anything when you ship your Release build to your customers.
