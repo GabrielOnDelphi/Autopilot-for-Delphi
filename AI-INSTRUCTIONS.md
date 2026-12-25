@@ -82,6 +82,7 @@ When the project-scoped agent `autopilot-script-runner` is installed (`.claude/a
 It runs on Haiku 4.5 at `effort: low` (no extended thinking, ~2.5 s per call) and returns a compact `RESULT / STEPS / FINAL STATE / NOTES` report.
 Below 5 calls its ~14 s start-up does not pay back: use parallel tool_use in your own turn instead.
 Keep the work in your own session when a step depends on the previous result, or when you must write code, propose alternatives or analyze results: the subagent can only call the MCP tools.
+A sequence that will run again (a fix loop that rebuilds and checks the same steps, a check after every build, a regression run) needs no model at all: write it once as a DUnitX test that drives the app through `TAutopilotApp`, so each run costs 0 tokens. How: `Source/Client/Autopilot.Client - how to write GUI tests without AI.md`.
 
 ## Error envelope
 
