@@ -72,6 +72,7 @@ Details: [Security](https://gabrielmoraru.com/my-delphi-code/autopilot-for-delph
 * [What it deliberately doesn't do](https://gabrielmoraru.com/my-delphi-code/autopilot-for-delphi-details/#limits)
 * [Found a bug?](https://gabrielmoraru.com/my-delphi-code/autopilot-for-delphi-details/#found-a-bug)
 * [Automated GUI testing in Delphi](https://gabrielmoraru.com/my-delphi-code/automated-gui-testing-delphi/)
+* [BadgerPilot](https://github.com/habanada/BadgerPilot) - a companion tool by another author: the AI builds and debugs your project inside the Delphi IDE, then Autopilot clicks through the running program
 * [What's new](https://gabrielmoraru.com/my-delphi-code/autopilot-for-delphi-whats-new/)
 * [License](LICENSE)
 
