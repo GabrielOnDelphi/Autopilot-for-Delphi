@@ -74,6 +74,12 @@ type
     [TestCase('Number 7',    '7,7')]
     procedure Test_MessageBox_YesNoCancel_ReturnsThatButton(const ASelector: String; AExpectedId: Integer);
 
+    { A MessageBox with only an OK button gives that button the id IDCANCEL. On a non-English Windows its caption is not 'OK', so only the role finds it.
+      The test renames the button to 'OK ' (with a space): the exact caption then fails on every Windows language, as 'Aceptar' does. }
+    [Test] procedure Test_MessageBox_LoneOk_RoleOkFindsIt;
+    { The same box with a button that Windows does not call OK: a lone real Cancel must never be clicked as 'ok'. }
+    [Test] procedure Test_MessageBox_LoneButtonNotOk_RoleOkIsRefused;
+
     { A real Vista Save dialog (IFileSaveDialog): the name typed into its File name box is the name the dialog returns. }
     [Test] procedure Test_FileSaveDialog_FileNameAndSave_ReturnsThatName;
     [Test] procedure Test_FileSaveDialog_FileNameOnly_LeavesTheDialogUp_ThenSaveReturnsThatName;
@@ -1164,6 +1170,66 @@ begin
     if Th.Done.WaitFor(0) = wrSignaled
     then FreeAndNil(Th)
     else Assert.Fail('MessageBox could not be dismissed; thread left parked to avoid an untimed WaitFor hang');
+  end;
+end;
+
+
+procedure TNativeDialogTests.Test_MessageBox_LoneOk_RoleOkFindsIt;
+var
+  Th: TMsgBoxThread;
+  Dlg, Resolved: NativeUInt;
+  Btn: HWND;
+  ClickedId: Integer;
+  ClickedCap, Reason, Via, OkCaption: String;
+  Clicked: Boolean;
+  Junk: TArray<NativeUInt>;
+  Buf: array[0..99] of Char;
+begin
+  Junk := nil;
+  Dlg := 0;
+  Th := TMsgBoxThread.Create('AP_TEST_LONE_OK', MB_OK or MB_ICONINFORMATION);
+  try
+    Dlg := WaitForDialog(Th.Caption, Th.Done);
+    Assert.IsTrue(Dlg <> 0, 'native MessageBox was not found by EnumerateNativeDialogs');
+    Btn := GetDlgItem(HWND(Dlg), IDCANCEL);
+    Assert.IsTrue(Btn <> 0, 'the lone OK button does not have the id IDCANCEL');
+    SetString(OkCaption, Buf, GetWindowText(Btn, Buf, Length(Buf)));
+    Assert.IsTrue(SetWindowText(Btn, PChar(OkCaption + ' ')), 'the button could not be renamed');
+
+    Clicked := ClickNativeDialogButton(Junk, Dlg, 'ok', ClickedId, ClickedCap, Resolved, Reason, Via);
+    Assert.IsTrue(Clicked, 'ClickNativeDialogButton returned false (' + Reason + ')');
+    Assert.AreEqual(IDCANCEL, ClickedId, 'the id of the clicked button');
+    Assert.IsTrue(Th.Done.WaitFor(3000) = wrSignaled, 'MessageBox did not close after the click');
+    Assert.AreEqual(IDOK, Th.Returned, 'MessageBox must return IDOK');
+  finally
+    FinishByCancel(Th, Th.Done, Dlg);
+  end;
+end;
+
+
+procedure TNativeDialogTests.Test_MessageBox_LoneButtonNotOk_RoleOkIsRefused;
+var
+  Th: TMsgBoxThread;
+  Dlg, Resolved: NativeUInt;
+  ClickedId: Integer;
+  ClickedCap, Reason, Via: String;
+  Clicked: Boolean;
+  Junk: TArray<NativeUInt>;
+begin
+  Junk := nil;
+  Dlg := 0;
+  Th := TMsgBoxThread.Create('AP_TEST_LONE_NOT_OK', MB_OK or MB_ICONINFORMATION);
+  try
+    Dlg := WaitForDialog(Th.Caption, Th.Done);
+    Assert.IsTrue(Dlg <> 0, 'native MessageBox was not found by EnumerateNativeDialogs');
+    Assert.IsTrue(SetWindowText(GetDlgItem(HWND(Dlg), IDCANCEL), 'Stop the copy'), 'the button could not be renamed');
+
+    Clicked := ClickNativeDialogButton(Junk, Dlg, 'ok', ClickedId, ClickedCap, Resolved, Reason, Via);
+    Assert.IsFalse(Clicked, 'the role ok clicked a button that is not OK');
+    Assert.AreEqual('button_not_found', Reason, 'the reason of the refusal');
+    Assert.IsTrue(Th.Done.WaitFor(300) = wrTimeout, 'the box closed although the click was refused');
+  finally
+    FinishByCancel(Th, Th.Done, Dlg);
   end;
 end;
 
