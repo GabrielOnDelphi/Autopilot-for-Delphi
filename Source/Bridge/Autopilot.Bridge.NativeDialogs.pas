@@ -509,7 +509,7 @@ end;
 
 
 type
-  TButtonMatch = (bmById, bmByExactCaption, bmBySubstring);
+  TButtonMatch = (bmById, bmByExactCaption, bmByTrimmedCaption, bmBySubstring);
 
 
 { TRUE when button B matches ASelector in the way AKind names. }
@@ -520,6 +520,7 @@ begin
   case AKind of
     bmById          : Result := GetDlgCtrlID(B) = AId;
     bmByExactCaption: Result := SameText(StripAmp(WindowTextOf(B)), ASelector);
+    bmByTrimmedCaption: Result := (ASelector <> '') and SameText(Trim(StripAmp(WindowTextOf(B))), ASelector);
   else
     Cap := StripAmp(WindowTextOf(B));
     Result := (Cap <> '') and ContainsText(Cap, ASelector);
@@ -550,6 +551,22 @@ begin
     ABtn := 0;
   end;
   Result := Count = 1;
+end;
+
+
+{ The caption Windows gives the OK button of a MessageBox, in the language of this Windows ('Aceptar' on a Spanish one); '' when user32.dll has no MB_GetString.
+  MB_GetString (learn.microsoft.com/windows/win32/dlgbox/mb-getstring) counts from 0: 0 = OK, 1 = Cancel (measured).
+  Looked up at run time: a static import that is missing would stop the whole app from starting. }
+function systemOkCaption: String;
+type
+  TMBGetString = function(wBtn: UINT): LPCWSTR; stdcall;
+var
+  GetStr: TMBGetString;
+begin
+  @GetStr := GetProcAddress(GetModuleHandle(user32), 'MB_GetString');
+  if Assigned(GetStr)
+  then Result := Trim(StripAmp(GetStr(0)))
+  else Result := '';
 end;
 
 
@@ -589,6 +606,10 @@ begin
               { A Task Dialog button has control id 0: the role is tied to its window through the dialog's own button id. }
               if not Result and (AReason = 'button_not_found') and IsTaskDialogButtons(AButtons)
               then Result := ProbeTaskDialogButton(ADlg, AButtons, RoleId, ABtn, AReason);
+              { A MessageBox with only an OK button gives it the id IDCANCEL (measured), so 'ok' found nothing by id.
+                Only a button with Windows' own OK caption is taken: the lone button of another dialog may be a real Cancel. }
+              if not Result and (RoleId = IDOK) and (AButtons.Count = 1) and (GetDlgCtrlID(AButtons[0]) = IDCANCEL)
+              then Result := PickOneButton(AButtons, bmByTrimmedCaption, systemOkCaption, 0, ABtn, AReason);
             end
           else
             { # By caption - substring (loosest, last) }
