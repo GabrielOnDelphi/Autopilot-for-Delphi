@@ -450,6 +450,8 @@ Lists and dismisses the native OS dialogs that the component tools cannot see.
 - **On a Task Dialog (a default `ShowMessage`/`MessageDlg`) every button lists `id: 0`.** A caption or a role picks the button; a number does not.
   A role also works on a translated dialog (`no` on a `Nein` button): the bridge finds the button through the dialog's own button id (bridge 3.9.0 or later; an older bridge answers `button_not_found` there). It disables that button for about half a millisecond to find it, then enables it again and gives the keyboard focus back.
   `0` answers `button_ambiguous` when the dialog has two or more buttons.
+- **A message box with only an OK button lists that button with `id: 2`, not 1:** Windows does it.
+  `ok` picks it in every Windows language (bridge 3.9.0 or later; an older bridge answers `button_not_found` when the caption is not "OK": pass the caption, for example `Aceptar`).
 - `via` is `BN_CLICKED`: the button's own click notification, posted to the button's parent window, the same message a real click on that button sends.
   It works also when the dialog is not the active window, and the bridge never activates the dialog.
 - **The click runs right after the answer (bridge 3.9.0 or later).** `clicked:true` means the click was delivered, not that the dialog closed or that the file was saved.
